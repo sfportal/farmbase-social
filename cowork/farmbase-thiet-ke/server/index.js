@@ -8,7 +8,14 @@ const os = require('os');
 
 const BASE = String(process.env.FARMBASE_URL || 'https://farmbase-social.sfportal.workers.dev').replace(/\/+$/, '');
 const KEY = String(process.env.FARMBASE_KEY || '').trim();
-const ROOT = path.resolve(String(process.env.FARMBASE_FOLDER || path.join(os.homedir(), 'media-AI')).replace(/^~(?=$|\/)/, os.homedir()));
+// Thư mục làm việc: nhận ~, $HOME, ${HOME} (Claude Desktop có thể truyền nguyên chuỗi chưa thay); đường dẫn tương đối tính từ thư mục nhà.
+function homePath(v) {
+  const h = os.homedir();
+  let p = String(v || '').trim().replace(/\$\{HOME\}|\$HOME(?![A-Za-z0-9_])/g, h).replace(/^~(?=$|[\/\\])/, h);
+  if (!p || p.includes('${')) p = path.join(h, 'media-AI');
+  return path.isAbsolute(p) ? path.resolve(p) : path.resolve(h, p);
+}
+const ROOT = homePath(process.env.FARMBASE_FOLDER);
 const WORK = 'cowork-thiet-ke';
 const MAX_DOWNLOAD = 25 * 1024 * 1024;
 const MIME = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.mp4': 'video/mp4' };
