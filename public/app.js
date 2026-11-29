@@ -1962,7 +1962,9 @@ const ACTIONS = {
   inbox_replied: 'Trả lời khách', autoreply_updated: 'Sửa tự trả lời bình luận',
   topics_seeded: 'Nạp bộ chủ đề mẫu', topics_replaced: 'Thay bộ chủ đề mẫu', topic_created: 'Thêm chủ đề', topic_updated: 'Sửa chủ đề', topic_deleted: 'Xóa chủ đề', page_brief_updated: 'Sửa hồ sơ Fanpage',
   knowledge_added: 'Nạp tài liệu', knowledge_updated: 'Sửa tài liệu kiến thức', knowledge_deleted: 'Xóa kiến thức', suggestion_accepted: 'Chấp nhận đề xuất chủ đề', suggestion_dismissed: 'Bỏ qua đề xuất chủ đề',
-  assistant_run: 'Trợ lý AI chạy', assistant_settings: 'Cài đặt trợ lý AI', plan_regenerated: 'Lập lại kế hoạch tuần', ai_revised: 'AI viết lại theo góp ý',
+  assistant_run: 'Trợ lý AI chạy', assistant_settings: 'Cài đặt trợ lý AI, Cowork',
+  cowork_key_created: 'Tạo mã kết nối Cowork', cowork_key_revoked: 'Thu hồi mã kết nối Cowork', cowork_claimed: 'Cowork nhận việc thiết kế', cowork_uploaded: 'Cowork tải hình thiết kế', cowork_delivered: 'Cowork giao hình thiết kế', cowork_released: 'Cowork trả việc thiết kế',
+  design_requested: 'Gửi bài cho Cowork thiết kế', design_revise: 'Yêu cầu Cowork sửa hình', design_more: 'Yêu cầu Cowork thêm phương án', design_used: 'Gắn hình Cowork vào bài', design_cancelled: 'Hủy việc thiết kế', plan_regenerated: 'Lập lại kế hoạch tuần', ai_revised: 'AI viết lại theo góp ý',
   pages_connected: 'Kết nối Fanpage', pages_connect_failed: 'Kết nối Fanpage lỗi', page_disconnected: 'Ngắt Fanpage',
 };
 
@@ -2416,8 +2418,93 @@ function promptsHtml(a) {
       <div class="row">${a.can_settings ? `<button class="btn sm" data-pacc="${esc(x.sid)}">Thêm vào Thư viện</button><button class="btn ghost sm" data-pdis="${esc(x.sid)}">Bỏ qua</button>` : ''}<button class="btn ghost sm" data-cpx="${esc(x.sid)}">Sao chép</button></div></div>`).join('') || '<div class="muted small" style="margin-top:8px">Chưa có prompt đề xuất nào đang chờ.</div>'}
     ${extra.length ? `<details style="margin-top:12px"><summary>Prompt bổ sung đã duyệt (${extra.length})</summary>${extra.map((x) => `<div class="tf"><div class="row between"><b>${esc(x.id)} · ${esc(x.name)}</b><button class="btn ghost sm" data-cpx="${esc(x.id)}">Sao chép</button></div><div class="pre small mprompt">${esc(x.text)}</div></div>`).join('')}</details>` : ''}</div>`;
 }
+// Khối Cowork thiết kế trong thẻ bài trợ lý: trạng thái, hình đã giao, chọn hình gắn vào bài, yêu cầu sửa hoặc thêm phương án.
+function designHtml(d, a) {
+  const m = d.ai_meta; const j = d.design;
+  const open = ['pending', 'draft', 'failed'].includes(d.status);
+  const attached = (() => { try { return JSON.parse(d.media_ids || '[]'); } catch { return []; } })();
+  if (m.kind === 'share' || !m.media_prompt) return '';
+  if (!j) return a.cfg.design && ['pending', 'draft'].includes(d.status) ? `<div class="tf dsg"><div class="muted small">Cowork thiết kế</div>${attached.length ? `<div class="small">Bài đã có ${attached.length} hình.</div>` : ''}<button class="btn ghost sm" data-dreq="${d.id}">Gửi Cowork thiết kế hình</button></div>` : '';
+  const cls = { moi: 'warn', dang_lam: 'warn', da_giao: 'ok', huy: 'off' }[j.status] || 'off';
+  const rounds = [...new Set(j.files.map((f) => f.round))].sort((x, y) => y - x);
+  const files = rounds.map((r) => `<div class="muted small">Vòng ${r}</div><div class="dsgrid">${j.files.filter((f) => f.round === r).map((f) => {
+    const on = attached.includes(f.media_id);
+    return `<label class="dsfile${on ? ' on' : ''}">${f.kind === 'video' ? `<video src="${esc(f.url)}" muted controls preload="metadata"></video>` : `<a href="${esc(f.url)}" target="_blank" rel="noopener"><img src="${esc(f.url)}" alt="Phương án ${esc(f.label)}" loading="lazy"></a>`}
+      <span class="small">${open ? `<input type="checkbox" data-dpick="${j.id}" value="${f.id}" ${on ? 'checked' : ''}> ` : ''}Phương án ${esc(f.label)}${on ? ' · <b>đang gắn vào bài</b>' : ''}</span>${f.note ? `<span class="muted small">${esc(f.note)}</span>` : ''}</label>`;
+  }).join('')}</div>`).join('');
+  const req = j.round > 1 && j.request_type !== 'new' ? `<div class="small">Yêu cầu vòng ${j.round}: ${j.request_type === 'more' ? `thêm ${j.want} phương án` : 'sửa'}${j.request_note ? `, "${esc(j.request_note)}"` : ''}</div>` : '';
+  return `<div class="tf dsg"><div class="row between"><span class="muted small">Cowork thiết kế · ${esc(j.code)}</span><span class="badge ${cls}">${esc(j.status_label)}</span></div>${req}
+    ${j.worker_note ? `<div class="small">Ghi chú của Cowork: ${esc(j.worker_note)}</div>` : ''}
+    ${files || (j.status === 'huy' ? '' : '<div class="muted small">Hình sẽ có sau lượt Cowork kế tiếp (07h30 hoặc 15h00).</div>')}
+    ${open && j.files.length ? `<div class="row"><button class="btn sm" data-duse="${j.id}">Gắn hình đã chọn vào bài</button></div>` : ''}
+    ${open && j.status !== 'dang_lam' ? `<details class="pfb"><summary>Yêu cầu Cowork sửa hoặc thêm phương án</summary><textarea rows="2" data-dnote="${j.id}" placeholder="Ví dụ: dùng ảnh vườn sầu riêng buổi sáng, chữ tiêu đề to hơn, bớt chữ"></textarea>
+      <div class="row"><button class="btn sm" data-dfb="${j.id}" data-t="revise">Yêu cầu sửa</button><select class="sm" data-dwant="${j.id}"><option value="1">1 phương án</option><option value="2" selected>2 phương án</option><option value="3">3 phương án</option></select><button class="btn ghost sm" data-dfb="${j.id}" data-t="more">Thêm phương án</button>${j.status !== 'huy' ? `<button class="btn ghost sm danger" data-dcancel="${j.id}">Hủy việc thiết kế</button>` : ''}</div></details>` : ''}
+  </div>`;
+}
+function bindDesign(v, reload) {
+  v.querySelectorAll('[data-dreq]').forEach((b) => (b.onclick = async () => {
+    b.disabled = true;
+    try { await api('/api/design/request', { method: 'POST', body: { content_id: Number(b.dataset.dreq) } }); toast('Đã gửi Cowork, hình sẽ có sau lượt chạy kế tiếp'); reload(); } catch (e) { toast(e.message); b.disabled = false; }
+  }));
+  v.querySelectorAll('[data-duse]').forEach((b) => (b.onclick = async () => {
+    const ids = [...v.querySelectorAll(`[data-dpick="${b.dataset.duse}"]:checked`)].map((x) => Number(x.value));
+    if (!ids.length) { toast('Vui lòng tích chọn hình'); return; }
+    try { await api(`/api/design/${b.dataset.duse}/use`, { method: 'POST', body: { file_ids: ids } }); toast('Đã gắn hình vào bài. Khi duyệt, bài đăng kèm hình này.'); reload(); } catch (e) { toast(e.message); }
+  }));
+  v.querySelectorAll('[data-dfb]').forEach((b) => (b.onclick = async () => {
+    const id = b.dataset.dfb;
+    const note = v.querySelector(`[data-dnote="${id}"]`).value.trim();
+    if (b.dataset.t === 'revise' && !note) { toast('Vui lòng ghi cần sửa gì'); return; }
+    try { await api(`/api/design/${id}/feedback`, { method: 'POST', body: { type: b.dataset.t, note, want: Number(v.querySelector(`[data-dwant="${id}"]`).value) } }); toast('Đã gửi về Cowork, sẽ làm ở lượt kế tiếp'); reload(); } catch (e) { toast(e.message); }
+  }));
+  v.querySelectorAll('[data-dcancel]').forEach((b) => (b.onclick = async () => {
+    if (!(await confirmBox('Hủy việc thiết kế?', 'Cowork sẽ không làm hình cho bài này nữa. Hình đã giao vẫn còn trong Kho ảnh, video.', 'Hủy việc', true))) return;
+    try { await api(`/api/design/${b.dataset.dcancel}/cancel`, { method: 'POST' }); reload(); } catch (e) { toast(e.message); }
+  }));
+}
+// Danh sách bài trợ lý đã xử lý (đã duyệt, hẹn giờ, đã đăng, từ chối): xem lại, không lẫn với bài đang chờ duyệt.
+async function loadAssistantHistory(v, pageId, offset = 0) {
+  const box = v.querySelector('#ahist');
+  if (!box) return;
+  try {
+    const r = await api(`/api/assistant/history?page_id=${encodeURIComponent(pageId)}&offset=${offset}`);
+    const rows = r.items.map((x) => { const [lb, cls] = DSTATUS[x.status] || [x.status, 'off']; return `<tr><td data-l="Ngày">${x.date ? `${esc(x.date.slice(8))}/${esc(x.date.slice(5, 7))}` : fmtTime(x.created_at)}</td><td data-l="Bài"><b>${esc(x.topic_title || 'Bài trợ lý')}</b>${x.option ? ` <span class="badge opt">Phương án ${esc(x.option)}</span>` : ''}${x.kind === 'share' ? ' <span class="badge share">Chia sẻ tin</span>' : ''}${x.media_kind === 'video' ? ' <span class="badge">Video</span>' : ''}<div class="muted small">${esc(x.excerpt)}</div></td><td data-l="Trạng thái"><span class="badge ${cls}">${lb}</span>${x.reject_reason ? `<div class="muted small">${esc(x.reject_reason)}</div>` : ''}</td><td data-l="Giờ đăng" class="small">${x.scheduled_at ? fmtTime(x.scheduled_at) : ''}</td><td><button class="btn ghost sm" data-hopen="${x.id}">Xem</button></td></tr>`; }).join('');
+    const html = `${rows}`;
+    if (!offset) box.innerHTML = r.items.length ? `<div class="tscroll"><table class="cards"><thead><tr><th>Ngày</th><th>Bài</th><th>Trạng thái</th><th>Giờ đăng</th><th></th></tr></thead><tbody>${html}</tbody></table></div><div class="row" id="ahmore"></div>` : '<div class="muted">Chưa có bài trợ lý nào đã duyệt, đã đăng hoặc từ chối.</div>';
+    else box.querySelector('tbody').insertAdjacentHTML('beforeend', html);
+    const more = box.querySelector('#ahmore');
+    if (more) more.innerHTML = r.more ? '<button class="btn ghost sm">Xem thêm</button>' : '';
+    more?.querySelector('button')?.addEventListener('click', () => loadAssistantHistory(v, pageId, offset + r.items.length));
+    box.querySelectorAll('[data-hopen]').forEach((b) => (b.onclick = () => { Object.assign(calState, { status: '', page: pageId, view: 'list', focus: Number(b.dataset.hopen) }); go('lich-dang'); }));
+  } catch (e) { box.innerHTML = `<div class="alert err">${esc(e.message)}</div>`; }
+}
+// Kết nối Cowork (Chủ hệ thống): tạo, thu hồi mã kết nối; tải tiện ích cho Claude Desktop.
+async function coworkKeysHtml() {
+  let items = [];
+  try { items = (await api('/api/cowork-keys')).items; } catch { return ''; }
+  return `<section class="card"><h2>Kết nối Cowork (Claude Desktop)</h2>
+    <p class="small">Cowork trên máy Mac lấy các bài trợ lý chưa có hình, thiết kế bằng ảnh thật rồi tải lên đây; Quý khách chọn hình gắn vào bài. Bật Cowork cho từng Fanpage ở mục Chạy tự động.</p>
+    <ol class="small"><li>Bấm "Tạo mã kết nối", sao chép mã (chỉ hiện một lần).</li><li><a href="/cowork/farmbase-thiet-ke.mcpb" download>Tải tiện ích farmbase-thiet-ke.mcpb</a>, mở bằng Claude Desktop, dán mã vào ô "Mã kết nối" khi cài.</li><li>Trong Cowork, đặt lịch 07h30 và 15h00 mỗi ngày với lệnh: "Làm các việc thiết kế FarmBase đang chờ".</li></ol>
+    <div class="row"><input id="cwname" class="grow" placeholder="Tên mã, ví dụ: Mac văn phòng" maxlength="80"><button class="btn sm" id="cwnew">Tạo mã kết nối</button></div><div id="cwout"></div>
+    ${items.length ? `<div class="tscroll"><table class="cards"><thead><tr><th>Tên</th><th>Mã</th><th>Dùng lần cuối</th><th></th></tr></thead><tbody>${items.map((k) => `<tr><td data-l="Tên">${esc(k.name)}<div class="muted small">${esc(k.user_name || k.user_email)}</div></td><td data-l="Mã"><code>${esc(k.prefix)}…</code></td><td data-l="Dùng lần cuối" class="small">${k.revoked_at ? `Đã thu hồi ${fmtTime(k.revoked_at)}` : k.last_used_at ? fmtTime(k.last_used_at) : 'chưa dùng'}</td><td>${k.revoked_at ? '' : `<button class="btn ghost sm danger" data-cwrev="${k.id}">Thu hồi</button>`}</td></tr>`).join('')}</tbody></table></div>` : ''}
+  </section>`;
+}
+function bindCoworkKeys(v, reload) {
+  v.querySelector('#cwnew')?.addEventListener('click', async () => {
+    try {
+      const r = await api('/api/cowork-keys', { method: 'POST', body: { name: v.querySelector('#cwname').value } });
+      v.querySelector('#cwout').innerHTML = `<div class="alert warn"><div class="small">Mã kết nối "${esc(r.name)}" (chỉ hiện lần này, không gửi mã qua chat hay email):</div><code class="pre" id="cwkey">${esc(r.key)}</code><div class="row"><button class="btn sm" id="cwcopy">Sao chép mã</button></div></div>`;
+      v.querySelector('#cwcopy').onclick = async () => { try { await navigator.clipboard.writeText(r.key); toast('Đã sao chép mã'); } catch { toast('Vui lòng chép tay'); } };
+    } catch (e) { toast(e.message); }
+  });
+  v.querySelectorAll('[data-cwrev]').forEach((b) => (b.onclick = async () => {
+    if (!(await confirmBox('Thu hồi mã kết nối?', 'Cowork dùng mã này sẽ không lấy việc hay tải hình lên được nữa.', 'Thu hồi', true))) return;
+    try { await api(`/api/cowork-keys/${b.dataset.cwrev}/revoke`, { method: 'POST' }); reload(); } catch (e) { toast(e.message); }
+  }));
+}
+
 async function viewAssistant() {
-  layout('tro-ly', 'Trợ lý AI', 'Mỗi sáng 7h00: đọc tin, lập kế hoạch tuần, soạn bài cho ngày mai để Quý khách duyệt trong ngày', '<div class="muted">Đang tải…</div>');
+  layout('tro-ly', 'Trợ lý AI', 'Mỗi sáng 7h00: đọc tin, lập kế hoạch tuần, soạn bài cho ngày mai; Cowork thiết kế hình lúc 07h30 và 15h00 cho Trang đã bật', '<div class="muted">Đang tải…</div>');
   const pick = await topicPagePick();
   document.querySelector('.top .row').innerHTML = pick.sel;
   pick.bind();
@@ -2454,6 +2541,7 @@ async function viewAssistant() {
         <div class="tf"><div class="muted small">Tự kiểm tra (${esc(chk.by || '')})</div>${chk.ok ? '<span class="badge ok">Đạt</span>' : `<span class="badge warn">Cần xem lại</span>`}${chk.fixed ? ' <span class="muted small">AI đã tự sửa</span>' : ''}${(chk.ok ? [] : chk.remaining?.length ? chk.remaining : chk.issues || []).map((x) => `<div class="small">• ${esc(x)}</div>`).join('')}</div>
         ${m.visual ? `<div class="tf"><div class="muted small">Hình ảnh, video cần làm</div>${esc(m.visual)}${m.prompt_id ? `<div>Mẫu gốc: ${promptChip(lib, m.prompt_id)}</div>` : ''}</div>` : ''}
         ${m.media_prompt ? `<div class="tf"><div class="row between"><span class="muted small">Prompt sẵn để tạo hình (dán vào Claude)${chk.media_fixed ? ' · đã chỉnh cho khớp bài' : ''}</span><button type="button" class="btn ghost sm" data-cp="${d.id}">Sao chép</button></div><div class="pre small mprompt">${esc(m.media_prompt)}</div></div>` : ''}
+        ${designHtml(d, a)}
         ${m.storyboard ? `<div class="tf"><div class="muted small">Storyboard</div><div class="pre small">${esc(m.storyboard)}</div></div>` : ''}${storyboardHtml(lib, m.storyboard_id)}
         ${m.website ? `<div class="tf"><div class="muted small">Gợi ý bài website</div><b>${esc(m.website.title)}</b><div class="small pre">${esc(m.website.outline || '')}</div></div>` : ''}
         ${m.ads ? `<div class="tf"><div class="muted small">Gợi ý quảng cáo</div><div class="small">${esc(m.ads)}</div></div>` : ''}
@@ -2476,7 +2564,8 @@ async function viewAssistant() {
     g.sort((x, y) => String(x.ai_meta.option).localeCompare(String(y.ai_meta.option)));
     const open = g.filter((d) => ['pending', 'draft'].includes(d.status)).length;
     return `<section class="optgrp"><div class="optgrp-h">${icon('ai')}<b>${g.length} phương án cho bài ${g[0].scheduled_at ? fmtTime(g[0].scheduled_at) : ''}</b><span class="muted small">${open > 1 ? 'Chọn 1 phương án để duyệt, phương án còn lại tự chuyển sang Từ chối.' : 'Đã chọn xong.'}</span></div>${g.map(draftCard).join('')}</section>`;
-  }).join('') : '<div class="card muted">Chưa có bài nào do trợ lý soạn.</div>';
+  }).join('') : '<div class="card muted">Không có bài trợ lý nào đang chờ duyệt. Bài đã duyệt, đã đăng, từ chối xem ở "Danh sách bài AI đã soạn" bên dưới.</div>';
+  const keysHtml = a.can_settings ? await coworkKeysHtml() : '';
   v.innerHTML = `${topicsHint}
     <div class="grid ascfg"><div class="card"><h2>Chạy tự động</h2>
       <label class="check"><input type="checkbox" id="aon" ${cfg.on ? 'checked' : ''} ${a.can_settings ? '' : 'disabled'}> Mỗi sáng 7h00 soạn bài cho ngày mai (chờ Quý khách duyệt, không tự đăng)</label>
@@ -2485,6 +2574,7 @@ async function viewAssistant() {
       <div class="row"><label for="aopt" class="grow">Phương án cho mỗi bài</label><select id="aopt" class="sm" ${a.can_settings ? '' : 'disabled'}><option value="2" ${cfg.options !== 1 ? 'selected' : ''}>2 phương án để chọn</option><option value="1" ${cfg.options === 1 ? 'selected' : ''}>1 phương án</option></select></div>
       <label class="check"><input type="checkbox" id="ashare" ${cfg.share !== false ? 'checked' : ''} ${a.can_settings ? '' : 'disabled'}> Thêm 1 bài chia sẻ tin báo mỗi ngày (có nguồn, liên kết bài gốc)</label>
       <label class="check"><input type="checkbox" id="aweb" ${cfg.website ? 'checked' : ''} ${a.can_settings ? '' : 'disabled'}> Gợi ý thêm bài cho website</label>
+      <label class="check"><input type="checkbox" id="adesign" ${cfg.design ? 'checked' : ''} ${a.can_settings ? '' : 'disabled'}> Cowork thiết kế hình cho bài trợ lý của Fanpage này (07h30, 15h00)${cfg.design && cfg.design_since ? ` <span class="muted small">· nhận bài soạn từ ${fmtTime(cfg.design_since)}</span>` : ''}</label>
       ${a.can_run ? `<div class="row">${a.can_settings ? '<button class="btn sm" id="asave">Lưu cài đặt</button>' : ''}<button class="btn ghost sm" id="arun">Chạy ngay</button></div>` : ''}
       ${a.can_settings ? '' : '<div class="muted small">Thiết lập AI (chạy tự động, số bài, phương án, model, Thư viện prompt) do Chủ hệ thống quản lý. Quý khách vẫn chạy, góp ý, viết lại và duyệt bài được.</div>'}
       <div class="muted small">Lần chạy gần nhất: ${a.last_run ? fmtTime(a.last_run) : 'chưa chạy'}</div>${a.last_log.length ? `<details><summary class="small">Nhật ký lần chạy</summary>${a.last_log.map((l) => `<div class="small">• ${esc(l)}</div>`).join('')}</details>` : ''}</div>
@@ -2494,10 +2584,15 @@ async function viewAssistant() {
       <div class="stat"><span class="n">${usage.usd ? `~${usage.usd.toLocaleString('vi-VN')} USD` : '0 USD'}</span> <span class="muted small">ước tính tháng này${usage.rows.length ? ` · ${usage.rows.reduce((x, r) => x + r.calls, 0)} lượt gọi` : ''}</span></div>
       <div class="muted small">Claude điều phối: Sonnet viết bài và prompt hình, Haiku tự kiểm tra; Workers AI miễn phí đọc tin báo hằng ngày. AI chỉ đọc bản tóm tắt chủ đề và kiến thức; phần hướng dẫn cố định được cache; mỗi Trang 1 lần lập kế hoạch mỗi tuần.</div></div></div>
     ${engagementHtml(a)}
-    <h2 class="sec">Bài trợ lý soạn</h2>${draftsHtml}
+    <h2 class="sec">Bài trợ lý soạn, chờ duyệt</h2>${draftsHtml}
+    <details class="card" id="ahistbox"><summary><b>Danh sách bài AI đã soạn</b> <span class="muted small">(đã duyệt, hẹn giờ, đã đăng, từ chối)</span></summary><div id="ahist" class="muted">Đang tải…</div></details>
+    ${keysHtml}
     ${promptsHtml(a)}
     <h2 class="sec">Kế hoạch tuần</h2>${plansHtml}`;
   bindPrompts(v, lib);
+  bindDesign(v, viewAssistant);
+  bindCoworkKeys(v, viewAssistant);
+  v.querySelector('#ahistbox')?.addEventListener('toggle', (e) => { if (e.target.open && !e.target.dataset.loaded) { e.target.dataset.loaded = '1'; loadAssistantHistory(v, a.page.id); } });
   const copy = async (txt) => { try { await navigator.clipboard.writeText(txt); toast('Đã sao chép prompt'); } catch { toast('Không sao chép được, vui lòng chép tay'); } };
   v.querySelectorAll('[data-cp]').forEach((b) => (b.onclick = () => copy(a.drafts.find((x) => String(x.id) === b.dataset.cp)?.ai_meta.media_prompt || '')));
   v.querySelectorAll('[data-cpx]').forEach((b) => (b.onclick = () => copy([...(a.prompt_extra || []), ...(a.prompt_suggestions || [])].find((x) => (x.id || x.sid) === b.dataset.cpx)?.text || '')));
@@ -2517,7 +2612,7 @@ async function viewAssistant() {
   });
   const times = () => [v.querySelector('#at1').value, v.querySelector('#at2').value].filter(Boolean);
   v.querySelector('#asave')?.addEventListener('click', async () => {
-    try { await api('/api/assistant/settings', { method: 'PUT', body: { page_id: a.page.id, on: v.querySelector('#aon').checked, per_day: Number(v.querySelector('#aper').value), times: times(), website: v.querySelector('#aweb').checked, options: Number(v.querySelector('#aopt').value), share: v.querySelector('#ashare').checked } }); toast('Đã lưu cài đặt'); } catch (e) { toast(e.message); }
+    try { await api('/api/assistant/settings', { method: 'PUT', body: { page_id: a.page.id, on: v.querySelector('#aon').checked, per_day: Number(v.querySelector('#aper').value), times: times(), website: v.querySelector('#aweb').checked, design: v.querySelector('#adesign').checked, options: Number(v.querySelector('#aopt').value), share: v.querySelector('#ashare').checked } }); toast('Đã lưu cài đặt'); } catch (e) { toast(e.message); }
   });
   v.querySelector('#arun')?.addEventListener('click', async (e) => {
     e.target.disabled = true; e.target.textContent = 'Đang chạy, khoảng 1 phút…';

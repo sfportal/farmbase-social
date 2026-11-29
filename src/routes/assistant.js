@@ -13,6 +13,7 @@ import { loadTopics, getBrief } from './topics.js';
 import { fetchText, parseFeed, parseWp, parseNews } from './sources.js';
 import { pageEngagement, cachedEngagement } from './engagement.js';
 import { PROMPT_LIB } from '../lib/prompt-lib.js';
+import { jobsForContents } from './cowork.js';
 
 const VN = 7 * 3600;
 const DAY = 86400;
@@ -35,21 +36,23 @@ const weekday = (date) => WEEKDAYS[new Date(`${date}T00:00:00Z`).getUTCDay()];
 const cut = (s, n) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n).replace(/\s+\S*$/, '')}…` : t; };
 
 // ---------- Cài đặt ----------
-async function getSetting(env, key, fallback) {
+export async function getSetting(env, key, fallback) {
   const r = await env.DB.prepare('SELECT value FROM social_settings WHERE key = ?').bind(key).first();
   if (!r) return fallback;
   try { return JSON.parse(r.value); } catch { return fallback; }
 }
-async function putSetting(env, key, value, userId = null) {
+export async function putSetting(env, key, value, userId = null) {
   await env.DB.prepare('INSERT INTO social_settings (key, value, updated_by, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = excluded.updated_at')
     .bind(key, JSON.stringify(value), userId, now()).run();
 }
-function pageCfg(settings, pageId, hasTopics) {
+export function pageCfg(settings, pageId, hasTopics) {
   const c = settings.pages?.[pageId] || {};
   const per = [1, 2].includes(c.per_day) ? c.per_day : 1;
   const times = Array.isArray(c.times) && c.times.length ? c.times.filter((t) => /^\d{2}:\d{2}$/.test(t)).slice(0, 2) : DEFAULT_TIMES;
   // options: số phương án cho mỗi chỗ đăng (mặc định 2 để Quý khách chọn); share: thêm 1 bài chia sẻ tin báo mỗi ngày.
-  return { on: c.on === undefined ? hasTopics : !!c.on, per_day: per, times: times.length ? times : DEFAULT_TIMES, website: c.website !== false, options: c.options === 1 ? 1 : 2, share: c.share !== false };
+  // Mỗi Fanpage do Chủ hệ thống tự bật trợ lý AI và Cowork; Trang chưa thiết lập thì mặc định tắt cả hai.
+  // design: Cowork thiết kế hình cho bài trợ lý; design_since: chỉ thiết kế bài soạn từ ngày bật trở đi.
+  return { on: !!c.on, design: !!c.design, design_since: Number(c.design_since) || 0, per_day: per, times: times.length ? times : DEFAULT_TIMES, website: c.website !== false, options: c.options === 1 ? 1 : 2, share: c.share !== false };
 }
 
 // ---------- Ngữ cảnh gọn cho AI (tiết kiệm token: chỉ chủ đề con đang bật, tóm tắt kiến thức, tiêu đề bài gần đây) ----------
@@ -253,8 +256,9 @@ export async function makePlan(env, page, ws, cfg, { feedback = '' } = {}) {
   if (!ctx.subs.length) throw new HttpError(400, `Fanpage "${page.name}" chưa có chủ đề con`, 'no_topics');
   const days = Array.from({ length: 7 }, (_, i) => addDays(ws, i));
   const prev = await env.DB.prepare('SELECT body FROM social_plans WHERE page_id = ? AND week_start = ?').bind(page.id, ws).first();
+  const lib0 = await promptLibrary(env);
   const prompt = `[VIEC:plan] Lập kế hoạch nội dung Facebook tuần ${ws} đến ${days[6]} cho Fanpage "${page.name}", mỗi ngày ${cfg.per_day} bài, giờ đăng gợi ý ${cfg.times.slice(0, cfg.per_day).join(' và ')}.
-Phân bổ theo tỷ trọng chủ đề, xen kẽ định dạng (ảnh, carousel, video ngắn), ngày đầu tuần ưu tiên bài kiến thức, cuối tuần ưu tiên câu chuyện, hình ảnh thật. Bám mùa vụ hiện tại và tin tức mới nếu có.
+Phân bổ theo tỷ trọng chủ đề. Định dạng: CẢ TUẦN CHỈ 1 BÀI VIDEO NGẮN (Reels) duy nhất, các bài còn lại là ảnh đơn hoặc carousel ảnh thật. Ngày đầu tuần ưu tiên bài kiến thức, cuối tuần ưu tiên câu chuyện, hình ảnh thật. Bám mùa vụ hiện tại và tin tức mới nếu có.
 ${days.map((d) => `NGAY ${d} (${weekday(d)})`).join('\n')}
 ${feedback ? `\nGÓP Ý CỦA NGƯỜI DUYỆT CHO KẾ HOẠCH (bắt buộc làm theo): ${feedback}\n` : ''}${prev && feedback ? `\nKẾ HOẠCH CŨ:\n${cut(prev.body, 2500)}\n` : ''}
 Trả JSON {"focus":"định hướng tuần 1–2 câu: muốn đạt gì","note":"điều có thể thay đổi theo dữ liệu hoặc tin tức","website":[{"title":"tiêu đề bài website gợi ý (dưới 60 ký tự)","outline":"dàn ý 3–5 ý","topic_id":0}],"days":[{"date":"YYYY-MM-DD","posts":[{"topic_id":0,"angle":"góc bài cụ thể","format":"định dạng","visual":"hình ảnh/video cần thiết kế","prompt_id":"mã prompt của chủ đề","time":"HH:MM","why":"vì sao bài này vào ngày này"}]}]}`;
@@ -271,6 +275,15 @@ Trả JSON {"focus":"định hướng tuần 1–2 câu: muốn đạt gì","not
     })).map((p) => ({ ...p, topic_title: ctx.subs.find((s) => s.id === p.topic_id)?.title || '' }));
     return { date: d, weekday: weekday(d), posts };
   });
+  // Cả tuần chỉ giữ 1 bài video (bài video đầu tiên), các bài video thừa đổi sang ảnh.
+  let videoKept = false;
+  for (const day of plan.days) for (const p of day.posts) {
+    if (!isVideoFormat(p.format)) continue;
+    if (!videoKept) { videoKept = true; continue; }
+    p.format = 'Ảnh hoặc carousel ảnh thật';
+    if (isVideoFormat(p.visual)) p.visual = '';
+    if (lib0[p.prompt_id]?.k === 'video') p.prompt_id = '';
+  }
   plan.focus = cut(plan.focus, 400); plan.note = cut(plan.note, 400);
   plan.website = cfg.website && Array.isArray(plan.website) ? plan.website.slice(0, 2).map((w) => ({ title: cut(w.title, 90), outline: cut(w.outline, 600), topic_id: valid.has(Number(w.topic_id)) ? Number(w.topic_id) : null })) : [];
   plan.provider = PROVIDER_LABELS[provider];
@@ -300,7 +313,7 @@ export function mediaTemplates(lib, { campaign = false, ids = [], format = '' } 
   return [...new Set([...ids, ...base].filter((id) => id && ok(id)))].slice(0, 5);
 }
 const tplBlock = (lib, ids) => ids.map((id) => `[${id}] ${lib[id].n} (${lib[id].k === 'video' ? 'video' : 'ảnh'}):\n${cut(lib[id].t, 800)}`).join('\n\n');
-const MEDIA_ALIGN = `QUAN TRỌNG VỀ HÌNH: "visual" và "media_prompt" phải minh họa đúng chính bài viết đó. Chữ trên hình lấy từ hook hoặc ý chính của bài; cảnh trong hình đúng cảnh bài nói (ví dụ bài nói quét QR xem hành trình vườn thì hình là điện thoại quét tem QR trên trái sầu riêng, màn hình hiện trang truy xuất có vùng trồng, nhật ký, ảnh vườn). Mẫu thư viện chỉ là khung kỹ thuật (bố cục, chuyển động, hiệu ứng): thay toàn bộ chữ, con số, chủ đề của mẫu bằng nội dung bài, không giữ lại chữ hay số của mẫu. Bài ảnh chọn mẫu ảnh, bài video chọn mẫu video. "prompt_id" chỉ được là một mã trong danh sách mẫu bên dưới.`;
+const MEDIA_ALIGN = `QUAN TRỌNG VỀ HÌNH: "visual" và "media_prompt" phải minh họa đúng chính bài viết đó. Chữ trên hình lấy từ hook hoặc ý chính của bài; cảnh trong hình đúng cảnh bài nói (ví dụ bài nói quét QR xem hành trình vườn thì hình là điện thoại quét tem QR trên trái sầu riêng, màn hình hiện trang truy xuất có vùng trồng, nhật ký, ảnh vườn). Mẫu thư viện chỉ là khung kỹ thuật (bố cục, chuyển động, hiệu ứng), bỏ mọi yếu tố vector, 3D, minh họa của mẫu và thay bằng ảnh thật: thay toàn bộ chữ, con số, chủ đề của mẫu bằng nội dung bài, không giữ lại chữ hay số của mẫu. Bài ảnh chọn mẫu ảnh, bài video chọn mẫu video. "prompt_id" chỉ được là một mã trong danh sách mẫu bên dưới.`;
 
 // Hướng dẫn viết prompt hình ảnh, video thật chi tiết (Quý khách dán thẳng vào Claude hoặc công cụ tạo hình).
 const MEDIA_GUIDE = `CÁCH VIẾT "media_prompt" (chi tiết, chuyên nghiệp, dán thẳng vào công cụ tạo hình; tiếng Việt, 150–320 chữ), theo đúng 8 mục, mỗi mục một dòng:
@@ -309,10 +322,27 @@ const MEDIA_GUIDE = `CÁCH VIẾT "media_prompt" (chi tiết, chuyên nghiệp, 
 3. Bố cục: tiền cảnh, trung cảnh, hậu cảnh; vị trí chữ (vùng an toàn 10% mép); điểm nhìn chính.
 4. Chữ trên hình (tiếng Việt có dấu, ghi trong ngoặc kép): tiêu đề tối đa 8 chữ, 1 dòng phụ, nhãn hoặc nút CTA; không ghi số điện thoại.
 5. Màu và kiểu chữ: xanh FarmBase #084C46, xanh lá tươi #2E9E5B, vàng nhấn #F2B705, nền sáng; font không chân đậm cho tiêu đề.
-6. Phong cách, ánh sáng, chất liệu: ví dụ ảnh chụp thật ánh nắng sớm, ống kính 35 mm, chiều sâu trường ảnh nông; hoặc minh họa phẳng 3D nhẹ; hoặc mockup điện thoại.
-7. Hiệu ứng: hiệu ứng thiết kế trong mẫu thư viện (parallax, glassmorphism, đường dẫn hành trình, nhãn nổi, ánh sáng viền...) phù hợp nội dung.
-8. Tránh: khuôn mặt người thật nhận diện được, giấy tờ cá nhân, số điện thoại, logo cơ quan nhà nước, chữ sai chính tả, hình méo.
+6. Phong cách, ánh sáng, chất liệu: LUÔN là ảnh chụp thật (ánh nắng tự nhiên, ống kính 35 mm, chiều sâu trường ảnh nông), có thể ghép mockup điện thoại hiện màn hình thật của FarmBase. KHÔNG dùng hình vector, hình minh họa, hình 3D, hoạt hình.
+7. Hiệu ứng: nhẹ, đặt trên ảnh thật (lớp phủ màu, khung chữ bo góc, nhãn nổi, đường dẫn hành trình, chuyển cảnh mượt nếu là video); không biến ảnh thành đồ họa.
+8. Nguồn ảnh: ưu tiên ảnh thật trong Kho ảnh của hệ thống (ghi "Kho #mã" nếu có ảnh hợp trong danh sách), rồi ảnh Google Drive nếu được cung cấp, sau cùng là ảnh miễn phí bản quyền (Unsplash, Pexels, Pixabay) kèm từ khóa tìm tiếng Anh cụ thể. Tránh: hình vector, 3D, ảnh AI giả trông không thật, khuôn mặt người thật nhận diện được, giấy tờ cá nhân, logo cơ quan nhà nước, chữ sai chính tả, hình méo.
+Nội dung chữ trên hình, tên giải pháp, dữ kiện phải đúng hệ thống: chỉ dùng tên FarmBase, không viết FarmBase hay BVI "cấp mã", không nêu số hộ, diện tích, số vùng; liên hệ nếu có ghi đúng như quy định đăng bài.
 Video thì "storyboard" gồm 5–8 cảnh, mỗi dòng: "0–2s | hình ảnh và chuyển động máy | chữ trên màn hình | lời đọc | chuyển cảnh, âm thanh". Thêm dòng cuối: nhạc nền, giọng đọc, tổng thời lượng.`;
+
+// Ảnh thật trong Kho ảnh của Trang (ảnh tải lên, không phải ảnh AI): đưa vào prompt để AI chọn ảnh có sẵn.
+export async function libraryPhotos(env, pageId, n = 30) {
+  if (!pageId) return [];
+  const { results } = await env.DB.prepare("SELECT id, name, note FROM social_media WHERE page_id = ? AND kind = 'image' AND COALESCE(source, 'upload') = 'upload' ORDER BY id DESC LIMIT ?").bind(pageId, n).all();
+  return results;
+}
+const photosBlock = (photos) => photos.length
+  ? `ẢNH THẬT TRONG KHO ẢNH CỦA HỆ THỐNG (ưu tiên dùng, ghi "Kho #mã" trong mục 8):\n${photos.map((x) => `#${x.id} ${cut(x.name || '', 80)}${x.note ? ` (${cut(x.note, 120)})` : ''}`).join('\n')}`
+  : 'Kho ảnh của Trang chưa có ảnh thật: ghi nguồn ảnh miễn phí (Unsplash, Pexels, Pixabay) kèm từ khóa tìm, hoặc ảnh Google Drive nếu được cung cấp.';
+// Mỗi tuần chỉ 1 video: đã có bài trợ lý làm video trong tuần thì các bài còn lại chỉ làm hình ảnh.
+export const isVideoFormat = (s) => /video|reels|clip/i.test(String(s || ''));
+async function weekHasVideo(env, pageId, ws) {
+  const r = await env.DB.prepare("SELECT COUNT(*) AS n FROM social_content WHERE page_id = ? AND json_extract(ai_meta, '$.media_kind') = 'video' AND json_extract(ai_meta, '$.date') BETWEEN ? AND ?").bind(pageId, ws, addDays(ws, 6)).first();
+  return r.n > 0;
+}
 
 // ---------- Tạo prompt hình ảnh, video từ nội dung bài (khung Soạn bài) ----------
 // Chọn mẫu trong Thư viện prompt hợp nhất với bài: cùng loại (ảnh/video), trùng từ khóa với tên và nội dung mẫu.
@@ -423,7 +453,14 @@ export async function makeDrafts(env, page, date, cfg, log = []) {
       const idx = done.n + i + 1;
       const sub0 = byId[slot.topic_id];
       // Mẫu prompt trong Thư viện cho chỗ này (mã trong kế hoạch, rồi mã của chủ đề con): AI chỉnh thành prompt hoàn chỉnh.
-      const tplIds = mediaTemplates(lib, { campaign, ids: [slot.prompt_id, ...(sub0?.prompt_ids || '').split(',')], format: `${slot.format || ''} ${sub0?.formats || ''}` });
+      const wantVideo = isVideoFormat(slot.format) && !(await weekHasVideo(env, page.id, weekStart(date)));
+      const tplIdsBase = [slot.prompt_id, ...(sub0?.prompt_ids || '').split(',')];
+      const imgTpl = mediaTemplates(lib, { campaign, ids: tplIdsBase.filter((id) => lib[id]?.k !== 'video'), format: 'ảnh' });
+      const tplIds = wantVideo ? [...new Set([...mediaTemplates(lib, { campaign, ids: tplIdsBase, format: 'video' }).slice(0, 3), ...imgTpl.slice(0, 3)])] : imgTpl;
+      const kindLine = wantVideo
+        ? (nOpt > 1 ? 'HÌNH: phương án A làm 1 video ngắn (video duy nhất của tuần); phương án B chỉ làm hình ảnh (ảnh đơn hoặc carousel), không video.' : 'HÌNH: làm 1 video ngắn (video duy nhất của tuần).')
+        : 'HÌNH: CHỈ làm hình ảnh (ảnh đơn hoặc carousel ảnh thật), KHÔNG làm video, để trống storyboard (tuần này đã có hoặc không có chỗ cho video).';
+      const photos = photosBlock(await libraryPhotos(env, page.id));
       const tplText = tplBlock(lib, tplIds);
       const optLine = nOpt > 1
         ? `Viết ${nOpt} PHƯƠNG ÁN khác hẳn nhau để người duyệt chọn 1: phương án A theo góc bài trong kế hoạch; phương án B đổi góc tiếp cận (ví dụ kể chuyện thật, hỏi đáp, số liệu so sánh, mẹo nhanh, hậu trường) và đổi định dạng hình hoặc video nếu hợp. Hai phương án phải khác hook, khác cách mở bài, khác hình.`
@@ -432,7 +469,9 @@ export async function makeDrafts(env, page, date, cfg, log = []) {
 (id ${slot.topic_id}) ${sub0?.title || ''} | góc bài: ${slot.angle || 'tự chọn theo chủ đề'} | định dạng: ${slot.format || sub0?.formats || ''} | hình: ${slot.visual || ''}
 ${optLine}
 Mỗi bài 90 đến 190 chữ: dòng đầu là hook cụ thể gây tò mò hoặc chạm nỗi lo thật của bà con, doanh nghiệp; thân bài 2–4 đoạn ngắn có ý cụ thể dùng được ngay; kết bằng câu kêu gọi theo CTA của chủ đề con. Ưu tiên dữ kiện trong tài liệu, kho kiến thức.
+${kindLine}
 ${tplText ? `MẪU PROMPT TRONG THƯ VIỆN (chọn mẫu hợp nhất cho từng phương án, chỉnh theo nội dung bài):\n${tplText}` : ''}
+${photos}
 ${MEDIA_GUIDE}
 ${MEDIA_ALIGN}
 Trả JSON {"posts":[{"option":"A","topic_id":0,"angle":"góc tiếp cận 3–8 chữ","hook":"câu móc","message":"thân bài hoàn chỉnh (gồm hook ở đầu, không gồm liên hệ và hashtag)","visual":"tóm tắt hình ảnh hoặc video cần làm (1–2 câu)","prompt_id":"mã mẫu prompt đã chọn","media_prompt":"8 mục như hướng dẫn","storyboard":"nếu là video; không thì để trống","reason":"vì sao phương án này hiệu quả hôm đó (1–2 câu, có thể dựa vào tương tác)","source":"link nguồn nếu dùng tin tức, không thì để trống"${cfg.website && i === 0 ? ',"website":{"title":"tiêu đề bài website dưới 60 ký tự","outline":"dàn ý 3–5 ý"}' : ''}}]}`;
@@ -463,7 +502,8 @@ Trả JSON {"posts":[{"option":"A","topic_id":0,"angle":"góc tiếp cận 3–8
           date, by: 'assistant', provider: PROVIDER_LABELS[provider], slot: key, option: opts.length > 1 ? String.fromCharCode(65 + j) : '', options: opts.length,
           hook: cut(p.hook, 200), visual: media.visual,
           prompt_id: tplIds.includes(p.prompt_id) ? p.prompt_id : tplIds[0] || '',
-          media_prompt: media.media_prompt, storyboard: cut(p.storyboard, 2500), storyboard_id: sub?.storyboard_id || '', reason: cut(p.reason || slot.why, 500),
+          media_prompt: media.media_prompt, storyboard: wantVideo && j === 0 ? cut(p.storyboard, 2500) : '', storyboard_id: wantVideo && j === 0 ? sub?.storyboard_id || '' : '',
+          media_kind: wantVideo && j === 0 ? 'video' : 'image', reason: cut(p.reason || slot.why, 500),
           angle: cut(p.angle, 80) || slot.angle || '', check: checked.check, website: cfg.website && p.website?.title ? { title: cut(p.website.title, 90), outline: cut(p.website.outline, 800) } : null,
           ads: sub?.ads ? cut(sub.ads, 400) : '', topic_title: sub?.title || '', parent_title: sub?.parent_title || '',
         };
@@ -643,6 +683,29 @@ function usageCost(u) {
   return { usd: Math.round(usd * 100) / 100, rows };
 }
 
+// Trang Trợ lý AI chỉ hiện bài chưa duyệt (chờ duyệt, nháp, lỗi khi gửi); bài đã duyệt, đã đăng, từ chối xem ở danh sách bài AI.
+const OPEN_STATUS = ['pending', 'draft', 'failed'];
+const OPEN_SQL = OPEN_STATUS.map((x) => `'${x}'`).join(',');
+
+// GET /api/assistant/history?page_id=&offset=: danh sách bài trợ lý đã xử lý (đã duyệt, hẹn giờ, đã đăng, từ chối, đã hủy)
+export async function assistantHistory(request, env, user) {
+  noAgent(user);
+  const q = new URL(request.url).searchParams;
+  const pid = q.get('page_id') || '';
+  if (!(await allowedPageIds(env, user)).includes(pid)) throw new HttpError(404, 'Không tìm thấy Fanpage', 'not_found');
+  const offset = Math.max(0, Math.floor(Number(q.get('offset')) || 0));
+  const limit = 30;
+  const { results } = await env.DB.prepare(
+    `SELECT c.id, c.message, c.status, c.scheduled_at, c.ai_meta, c.created_at, c.reject_reason, c.fb_post_id FROM social_content c WHERE c.page_id = ? AND c.ai_meta IS NOT NULL AND json_extract(c.ai_meta, '$.manual') IS NULL AND c.status NOT IN (${OPEN_SQL}) ORDER BY COALESCE(c.scheduled_at, c.created_at) DESC LIMIT ? OFFSET ?`
+  ).bind(pid, limit + 1, offset).all();
+  const items = results.slice(0, limit).map((d) => {
+    const m = parseJson(d.ai_meta) || {};
+    return { id: d.id, status: d.status, scheduled_at: d.scheduled_at, created_at: d.created_at, reject_reason: d.reject_reason, fb_post_id: d.fb_post_id,
+      excerpt: cut(String(d.message || '').replace(/\s+/g, ' '), 160), date: m.date || '', option: m.option || '', kind: m.kind || '', media_kind: m.media_kind || '', topic_title: m.kind === 'share' ? m.share_title || 'Bài chia sẻ' : m.topic_title || '' };
+  });
+  return json({ items, more: results.length > limit, offset });
+}
+
 // GET /api/assistant?page_id=
 export async function assistantState(request, env, user) {
   noAgent(user);
@@ -662,8 +725,9 @@ export async function assistantState(request, env, user) {
   const wsNext = weekStart(tomorrow);
   const [plan, planNext, drafts] = await Promise.all([
     loadPlan(env, pid, wsNow), wsNext !== wsNow ? loadPlan(env, pid, wsNext) : null,
-    env.DB.prepare("SELECT c.id, c.message, c.status, c.scheduled_at, c.topic_id, c.ai_meta, c.created_at, c.reject_reason FROM social_content c WHERE c.page_id = ? AND c.ai_meta IS NOT NULL AND json_extract(c.ai_meta, '$.manual') IS NULL ORDER BY COALESCE(c.scheduled_at, c.created_at) DESC LIMIT 30").bind(pid).all(),
+    env.DB.prepare(`SELECT c.id, c.message, c.status, c.scheduled_at, c.topic_id, c.ai_meta, c.created_at, c.reject_reason, c.media_ids FROM social_content c WHERE c.page_id = ? AND c.ai_meta IS NOT NULL AND json_extract(c.ai_meta, '$.manual') IS NULL AND c.status IN (${OPEN_SQL}) ORDER BY COALESCE(c.scheduled_at, c.created_at) DESC LIMIT 40`).bind(pid).all(),
   ]);
+  const design = await jobsForContents(env, request, drafts.results.map((d) => d.id));
   const month = new Date((t + VN) * 1000).toISOString().slice(0, 7);
   const usage = usageCost(await getSetting(env, `ai_usage:${month}`, {}));
   const pending = await env.DB.prepare("SELECT COUNT(*) AS n FROM social_topic_suggestions WHERE page_id = ? AND status = 'pending'").bind(pid).first();
@@ -677,7 +741,7 @@ export async function assistantState(request, env, user) {
     page, pages: pages.map((p) => ({ ...p, cfg: pageCfg(settings, p.id, p.subs > 0) })),
     cfg: pageCfg(settings, pid, page.subs > 0), today, tomorrow,
     plans: [plan, planNext].filter(Boolean),
-    drafts: drafts.results.map((d) => ({ ...d, ai_meta: parseJson(d.ai_meta) || {} })),
+    drafts: drafts.results.map((d) => ({ ...d, ai_meta: parseJson(d.ai_meta) || {}, design: design[d.id] || null })),
     last_run: settings.last_run || null, last_log: settings.last_log || [],
     usage: { month, ...usage }, provider: PROVIDER_LABELS[aiProvider(env)] || null,
     models: aiProvider(env) === 'claude' ? await claudeModels(env) : null,
@@ -697,8 +761,12 @@ export async function saveAssistantSettings(request, env, user) {
   if (!(await allowedPageIds(env, user)).includes(pid)) throw new HttpError(404, 'Không tìm thấy Fanpage', 'not_found');
   const settings = await getSetting(env, 'assistant', { pages: {} });
   settings.pages ||= {};
+  const prevCfg = settings.pages[pid] || {};
+  // Cowork thiết kế hình: bật lần đầu thì chỉ nhận bài trợ lý soạn từ đầu ngày hôm đó (giờ VN), không làm lại hình bài cũ.
+  const design = b.design === undefined ? !!prevCfg.design : !!b.design;
+  const design_since = design ? (prevCfg.design && prevCfg.design_since ? prevCfg.design_since : tsAt(vnDate(now()), '00:00')) : 0;
   settings.pages[pid] = {
-    on: !!b.on, per_day: Number(b.per_day) === 2 ? 2 : 1,
+    on: !!b.on, design, design_since, per_day: Number(b.per_day) === 2 ? 2 : 1,
     times: (Array.isArray(b.times) ? b.times : []).filter((x) => /^([01]\d|2[0-3]):[0-5]\d$/.test(x)).slice(0, 2),
     website: b.website !== false, options: Number(b.options) === 1 ? 1 : 2, share: b.share !== false,
   };
@@ -775,7 +843,7 @@ GÓP Ý: ${feedback}
 
 BÀI HIỆN TẠI:
 ${body}
-${share ? '' : `\nHÌNH ĐANG ĐỀ XUẤT: ${cut(meta.visual, 400) || '-'}\n\nMẪU PROMPT TRONG THƯ VIỆN:\n${tplBlock(lib, tplIds)}\n\n${MEDIA_GUIDE}\n${MEDIA_ALIGN}\nViết lại hình và prompt hình cho khớp bài mới.`}
+${share ? '' : `\nHÌNH ĐANG ĐỀ XUẤT: ${cut(meta.visual, 400) || '-'}\n${meta.media_kind === 'video' ? 'Giữ dạng video ngắn.' : 'CHỈ làm hình ảnh, không làm video, để trống storyboard.'}\n${photosBlock(await libraryPhotos(env, page.id))}\n\nMẪU PROMPT TRONG THƯ VIỆN:\n${tplBlock(lib, tplIds)}\n\n${MEDIA_GUIDE}\n${MEDIA_ALIGN}\nViết lại hình và prompt hình cho khớp bài mới.`}
 Trả JSON {"topic_id":0,"message":"thân bài mới (không liên hệ, không hashtag${share ? ', không liên kết' : ''})","reason":"vì sao bài mới hiệu quả hơn (1–2 câu)"${share ? '' : ',"visual":"tóm tắt hình hoặc video","prompt_id":"mã mẫu prompt","media_prompt":"8 mục như hướng dẫn","storyboard":"nếu là video"'}}`,
   });
   const r = parseJson(text) || {};
@@ -793,7 +861,7 @@ Trả JSON {"topic_id":0,"message":"thân bài mới (không liên hệ, không 
   if (r.reason) meta.reason = cut(r.reason, 500);
   if (!share && r.visual) meta.visual = cut(r.visual, 600);
   if (!share && r.media_prompt) meta.media_prompt = cut(r.media_prompt, 4000);
-  if (!share && typeof r.storyboard === 'string') meta.storyboard = cut(r.storyboard, 2500);
+  if (!share && typeof r.storyboard === 'string') meta.storyboard = meta.media_kind === 'video' ? cut(r.storyboard, 2500) : '';
   if (!share) meta.prompt_id = tplIds.includes(r.prompt_id) ? r.prompt_id : tplIds.includes(meta.prompt_id) ? meta.prompt_id : tplIds[0] || '';
   if (nsub) meta.storyboard_id = nsub.storyboard_id || meta.storyboard_id || '';
   meta.feedback = [...(meta.feedback || []), { text: feedback, at: now() }].slice(-5);

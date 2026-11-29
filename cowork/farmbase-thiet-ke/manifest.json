@@ -1,0 +1,37 @@
+{
+  "manifest_version": "0.2",
+  "name": "farmbase-thiet-ke",
+  "display_name": "FarmBase Thiết kế (Cowork)",
+  "version": "1.0.0",
+  "description": "Lấy các bài trợ lý AI chưa có hình trên FarmBase Social, tải ảnh nguồn về máy, tải hình đã thiết kế lên và báo đã giao.",
+  "long_description": "Kết nối Claude Desktop (Cowork) với FarmBase Social. Cowork lấy việc thiết kế đang chờ, làm hình bằng ảnh thật trong thư mục làm việc (mặc định ~/media-AI), rồi tải hình lên để nhân sự chọn gắn vào bài. Không đăng bài lên Fanpage.",
+  "author": { "name": "Salefronts" },
+  "server": {
+    "type": "node",
+    "entry_point": "server/index.js",
+    "mcp_config": {
+      "command": "node",
+      "args": ["${__dirname}/server/index.js"],
+      "env": {
+        "FARMBASE_URL": "${user_config.site_url}",
+        "FARMBASE_KEY": "${user_config.api_key}",
+        "FARMBASE_FOLDER": "${user_config.folder}"
+      }
+    }
+  },
+  "tools": [
+    { "name": "list_design_jobs", "description": "Danh sách việc thiết kế đang chờ (bài mới, cần sửa, thêm phương án)" },
+    { "name": "get_design_job", "description": "Chi tiết một việc: bài viết, prompt hình, ảnh thật trong kho, quy tắc nhận diện, hình các vòng trước" },
+    { "name": "claim_design_job", "description": "Nhận việc trước khi làm (giữ 2 giờ)" },
+    { "name": "download_image", "description": "Tải ảnh nguồn (kho ảnh, ảnh miễn phí) về thư mục làm việc" },
+    { "name": "upload_design_file", "description": "Tải một file hình hoặc video đã thiết kế lên FarmBase Social" },
+    { "name": "submit_design_job", "description": "Báo đã giao, kèm ghi chú" },
+    { "name": "release_design_job", "description": "Trả việc kèm lý do khi không làm được" }
+  ],
+  "user_config": {
+    "site_url": { "type": "string", "title": "Địa chỉ FarmBase Social", "description": "Ví dụ https://farmbase-social.sfportal.workers.dev", "default": "https://farmbase-social.sfportal.workers.dev", "required": true },
+    "api_key": { "type": "string", "title": "Mã kết nối Cowork", "description": "Tạo ở FarmBase Social, trang Trợ lý AI, mục Kết nối Cowork. Mã được lưu an toàn trên máy.", "sensitive": true, "required": true },
+    "folder": { "type": "directory", "title": "Thư mục làm việc", "description": "Thư mục Cowork được phép dùng (nên chọn ~/media-AI)", "default": "${HOME}/media-AI", "required": true }
+  },
+  "compatibility": { "platforms": ["darwin", "win32", "linux"], "runtimes": { "node": ">=18.0.0" } }
+}

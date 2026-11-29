@@ -142,7 +142,7 @@ function sql(command) {
 }
 
 // Làm sạch D1 cục bộ và thêm 2 Fanpage giả để thử phân quyền.
-sql("DELETE FROM social_topic_suggestions; DELETE FROM social_plans; DELETE FROM social_knowledge; UPDATE social_content SET topic_id = NULL; DELETE FROM social_topics; DELETE FROM social_sources; DELETE FROM social_messages; DELETE FROM social_conversations; DELETE FROM social_settings; DELETE FROM social_content; DELETE FROM social_sessions; DELETE FROM social_user_pages; DELETE FROM social_oauth_states; DELETE FROM social_audit_log; DELETE FROM social_pages; DELETE FROM social_users;");
+sql("DELETE FROM social_design_files; DELETE FROM social_design_jobs; DELETE FROM social_api_keys; DELETE FROM social_topic_suggestions; DELETE FROM social_plans; DELETE FROM social_knowledge; UPDATE social_content SET topic_id = NULL; DELETE FROM social_topics; DELETE FROM social_sources; DELETE FROM social_messages; DELETE FROM social_conversations; DELETE FROM social_settings; DELETE FROM social_content; DELETE FROM social_sessions; DELETE FROM social_user_pages; DELETE FROM social_oauth_states; DELETE FROM social_audit_log; DELETE FROM social_pages; DELETE FROM social_users;");
 const KEY = 'khoa-thu-nghiem-chi-dung-tren-may';
 const encA = await encryptSecret('ma-trang-111', KEY);
 const encB = await encryptSecret('ma-trang-222', KEY);
@@ -889,10 +889,133 @@ step('lịch đăng: gửi duyệt, từ chối, duyệt đăng ảnh, chọn Tr
   r = await owner.req(`/api/content/${draft.id}/approve`, { method: 'POST' });
   assert.equal(r.status, 200, JSON.stringify(r.data));
   r = await owner.req('/api/assistant?page_id=111');
-  const bNow = r.data.drafts.find((x) => x.id === draftB.id);
+  assert.ok(!r.data.drafts.some((x) => [draft.id, draftB.id].includes(x.id)), 'trang Trợ lý AI chỉ hiện bài chưa duyệt');
+  r = await owner.req('/api/assistant/history?page_id=111');
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const bNow = r.data.items.find((x) => x.id === draftB.id);
   assert.equal(bNow.status, 'rejected', JSON.stringify(bNow));
   assert.equal(bNow.reject_reason, 'Đã chọn phương án khác');
+  assert.ok(r.data.items.some((x) => x.id === draft.id && x.option === 'A'), 'bài đã duyệt nằm trong danh sách bài AI');
+  assert.equal(draft.ai_meta.media_kind, 'image', 'bài ảnh ghi loại hình');
+  r = await viewer.req('/api/assistant/history?page_id=111');
+  assert.equal(r.status, 404, 'không xem danh sách bài AI của Trang không được giao');
   step('chủ đề nội dung, bộ mẫu, kho kiến thức, trợ lý AI lập kế hoạch tuần, soạn bài chờ duyệt, tự kiểm tra, góp ý, đề xuất cập nhật, đúng quyền');
+}
+
+// 10f2. Cowork thiết kế hình: bật theo Trang, mã kết nối, nhận việc, tải hình, giao, nhân sự chọn hình, yêu cầu thêm phương án
+{
+  const mgr = new Client();
+  await mgr.req('/api/auth/login', { method: 'POST', body: { email: 'quanly-ai@example.test', password: 'QuanLy-AI-2026' } });
+  const cw = (key, path, opts = {}) => fetch(`${BASE}${path}`, { method: opts.method || 'GET', headers: { ...(key ? { authorization: `Bearer ${key}` } : {}), ...(opts.type ? { 'content-type': opts.type } : opts.body ? { 'content-type': 'application/json' } : {}) }, body: opts.raw || (opts.body ? JSON.stringify(opts.body) : undefined) }).then(async (x) => ({ status: x.status, data: await x.json() }));
+  r = await owner.req('/api/assistant?page_id=111');
+  assert.equal(r.data.cfg.design, false, 'Cowork mặc định tắt');
+  r = await owner.req('/api/assistant?page_id=222');
+  assert.equal(r.data.cfg.on, false, 'Trang chưa thiết lập thì trợ lý AI mặc định tắt');
+  // Bài soạn trước ngày bật Cowork không bị đưa vào thiết kế
+  const meta = (o) => JSON.stringify({ date: '2026-12-01', by: 'assistant', option: o, slot: '2026-12-01#1', media_kind: 'image', visual: 'Ảnh vườn', media_prompt: '1. Ảnh đơn 4:5, 1080 px. 2. Vườn sầu riêng buổi sáng, ảnh thật.', topic_title: 'Chủ đề thử' }).replace(/"/g, '\\"');
+  sql(`INSERT INTO social_content (page_id, message, status, ai_meta, scheduled_at, created_at, updated_at) VALUES ('111', 'Bài cũ trước ngày bật Cowork', 'pending', '${meta('A')}', ${nowS() + 86400 * 2}, ${nowS() - 86400 * 3}, ${nowS()})`);
+  r = await mgr.req('/api/assistant/settings', { method: 'PUT', body: { page_id: '111', on: true, design: true } });
+  assert.equal(r.status, 403, 'quản lý không bật Cowork');
+  r = await owner.req('/api/assistant/settings', { method: 'PUT', body: { page_id: '111', on: true, per_day: 1, times: ['19:30'], website: true, design: true } });
+  assert.equal(r.status, 200);
+  r = await owner.req('/api/assistant?page_id=111');
+  assert.ok(r.data.cfg.design && r.data.cfg.design_since > nowS() - 86400 && r.data.cfg.design_since <= nowS(), JSON.stringify(r.data.cfg));
+  sql(`INSERT INTO social_content (page_id, message, status, ai_meta, scheduled_at, created_at, updated_at) VALUES ('111', 'Bài trợ lý hôm nay cần hình', 'pending', '${meta('A')}', ${nowS() + 86400}, ${nowS()}, ${nowS()})`);
+  // Mã kết nối: chỉ Chủ hệ thống tạo; không có mã, mã sai, cookie đều không vào được API Cowork
+  r = await mgr.req('/api/cowork-keys', { method: 'POST', body: { name: 'Mac quản lý' } });
+  assert.equal(r.status, 403);
+  r = await owner.req('/api/cowork-keys', { method: 'POST', body: { name: 'Mac văn phòng' } });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  const key = r.data.key;
+  assert.match(key, /^fbc_/);
+  r = await owner.req('/api/cowork-keys');
+  assert.ok(r.data.items[0].prefix && !JSON.stringify(r.data).includes(key), 'không trả lại mã gốc');
+  assert.equal((await cw(null, '/api/cowork/jobs')).status, 401);
+  assert.equal((await cw('fbc_sai-ma-ket-noi-123456789012', '/api/cowork/jobs')).status, 401);
+  assert.equal((await owner.req('/api/cowork/jobs')).status, 401, 'cookie không dùng cho API Cowork');
+  assert.equal((await cw(key, '/api/assistant?page_id=111')).status, 401, 'mã kết nối không mở API khác');
+  r = await cw(key, '/api/cowork/jobs');
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.items.length, 1, 'chỉ bài soạn từ ngày bật Cowork: ' + JSON.stringify(r.data.items.map((x) => x.excerpt)));
+  const job = r.data.items[0];
+  assert.ok(job.excerpt.includes('hôm nay cần hình') && job.kind === 'image' && job.status === 'moi', JSON.stringify(job));
+  r = await cw(key, `/api/cowork/jobs/${job.id}`);
+  assert.ok(r.data.post.media_prompt && Array.isArray(r.data.library_photos) && r.data.brand.colors.primary === '#084C46' && r.data.sizes[0].startsWith('1080x1350'), JSON.stringify(r.data).slice(0, 300));
+  assert.equal((await cw(key, `/api/cowork/jobs/${job.id}/files?label=A`, { method: 'POST', raw: png, type: 'image/png' })).status, 409, 'phải nhận việc trước khi tải file');
+  assert.equal((await cw(key, `/api/cowork/jobs/${job.id}/claim`, { method: 'POST' })).status, 200);
+  r = await owner.req('/api/cowork-keys', { method: 'POST', body: { name: 'Mac thứ hai' } });
+  const key2 = r.data.key;
+  assert.equal((await cw(key2, `/api/cowork/jobs/${job.id}/claim`, { method: 'POST' })).status, 409, 'việc đã có người nhận');
+  assert.equal((await cw(key, `/api/cowork/jobs/${job.id}/submit`, { method: 'POST', body: { note: 'x' } })).status, 400, 'chưa có file thì chưa giao');
+  assert.equal((await cw(key, `/api/cowork/jobs/${job.id}/files`, { method: 'POST', raw: Buffer.from('abc'), type: 'text/plain' })).status, 400);
+  r = await cw(key, `/api/cowork/jobs/${job.id}/files?label=A&note=${encodeURIComponent('Ảnh Kho #1')}`, { method: 'POST', raw: png, type: 'image/png' });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  assert.equal(r.data.media.source, 'ai');
+  r = await cw(key, `/api/cowork/jobs/${job.id}/submit`, { method: 'POST', body: { note: 'Ảnh thật vườn sầu riêng, chữ theo hook' } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  // Nhân sự thấy hình trong thẻ bài trợ lý, gắn vào bài, yêu cầu thêm phương án
+  r = await owner.req('/api/assistant?page_id=111');
+  const dd = r.data.drafts.find((x) => x.message.includes('hôm nay cần hình'));
+  assert.ok(dd.design && dd.design.status === 'da_giao' && dd.design.files.length === 1 && dd.design.worker_note.includes('Ảnh thật'), JSON.stringify(dd.design));
+  r = await viewer.req(`/api/design/${job.id}/use`, { method: 'POST', body: { file_ids: [dd.design.files[0].id] } });
+  assert.equal(r.status, 404, 'biên tập không chạm việc của Trang không được giao');
+  r = await owner.req(`/api/design/${job.id}/use`, { method: 'POST', body: { file_ids: [dd.design.files[0].id] } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  r = await owner.req(`/api/content?page_id=111&status=pending`);
+  assert.equal(r.data.items.find((x) => x.id === dd.id).media.length, 1, 'bài đã gắn hình');
+  r = await owner.req(`/api/design/${job.id}/feedback`, { method: 'POST', body: { type: 'revise', note: '' } });
+  assert.equal(r.status, 400, 'yêu cầu sửa phải ghi góp ý');
+  r = await owner.req(`/api/design/${job.id}/feedback`, { method: 'POST', body: { type: 'more', note: 'Thêm ảnh cà phê', want: 2 } });
+  assert.equal(r.status, 200);
+  r = await cw(key, '/api/cowork/jobs');
+  const again = r.data.items.find((x) => x.id === job.id);
+  assert.ok(again && again.round === 2 && again.request_type === 'more' && again.want === 2 && again.request_note === 'Thêm ảnh cà phê', JSON.stringify(again));
+  // Connector MCP (stdio) cho Claude Desktop: liệt kê công cụ và việc qua JSON-RPC
+  {
+    const { spawn } = await import('node:child_process');
+    const { mkdtempSync, writeFileSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const folder = mkdtempSync(`${tmpdir()}/media-AI-`);
+    writeFileSync(`${folder}/B.png`, png);
+    const child = spawn('node', ['cowork/farmbase-thiet-ke/server/index.js'], { env: { ...process.env, FARMBASE_URL: BASE, FARMBASE_KEY: key, FARMBASE_FOLDER: folder } });
+    let out = '';
+    const waiters = [];
+    child.stdout.on('data', (c) => { out += c; let i; while ((i = out.indexOf('\n')) >= 0) { const m = JSON.parse(out.slice(0, i)); out = out.slice(i + 1); waiters.shift()?.(m); } });
+    child.stderr.on('data', (c) => process.stderr.write(c));
+    child.on('exit', () => { while (waiters.length) waiters.shift()({ error: 'connector dừng' }); });
+    const rpc = (id, method, params) => new Promise((res) => { waiters.push(res); child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n'); });
+    let m = await rpc(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'thu', version: '1' } });
+    assert.equal(m.result.serverInfo.name, 'farmbase-thiet-ke');
+    m = await rpc(2, 'tools/list', {});
+    assert.equal(m.result.tools.length, 7);
+    m = await rpc(3, 'tools/call', { name: 'list_design_jobs', arguments: {} });
+    assert.ok(JSON.parse(m.result.content[0].text).items.some((x) => x.id === job.id), m.result.content[0].text);
+    m = await rpc(4, 'tools/call', { name: 'get_design_job', arguments: { job_id: job.id } });
+    const det = JSON.parse(m.result.content[0].text);
+    assert.equal(det.previous_files_downloaded.length, 1, 'tải hình vòng trước về máy');
+    m = await rpc(5, 'tools/call', { name: 'claim_design_job', arguments: { job_id: job.id } });
+    assert.ok(!m.result.isError, m.result.content[0].text);
+    m = await rpc(6, 'tools/call', { name: 'upload_design_file', arguments: { job_id: job.id, path: '/etc/passwd', label: 'X' } });
+    assert.ok(m.result.isError, 'không tải file ngoài thư mục làm việc');
+    m = await rpc(7, 'tools/call', { name: 'upload_design_file', arguments: { job_id: job.id, path: `/sessions/abc/mnt/${folder.split('/').pop()}/B.png`, label: 'B', note: 'Ảnh cà phê Pexels' } });
+    assert.ok(!m.result.isError, m.result.content[0].text);
+    m = await rpc(8, 'tools/call', { name: 'submit_design_job', arguments: { job_id: job.id, note: 'Thêm phương án B' } });
+    assert.ok(!m.result.isError, m.result.content[0].text);
+    child.kill();
+  }
+  r = await owner.req('/api/assistant?page_id=111');
+  assert.equal(r.data.drafts.find((x) => x.id === dd.id).design.files.length, 2, 'vòng 2 có thêm phương án');
+  // Bài không còn chờ duyệt thì việc mới bị hủy; thu hồi mã thì không vào được nữa
+  r = await owner.req(`/api/design/${job.id}/feedback`, { method: 'POST', body: { type: 'revise', note: 'Chữ to hơn' } });
+  sql(`UPDATE social_content SET status = 'rejected' WHERE id = ${dd.id}`);
+  r = await cw(key, '/api/cowork/jobs');
+  assert.ok(!r.data.items.some((x) => x.id === job.id), 'bài đã từ chối thì không thiết kế nữa');
+  const kid = (await owner.req('/api/cowork-keys')).data.items.find((x) => x.name === 'Mac văn phòng').id;
+  assert.equal((await owner.req(`/api/cowork-keys/${kid}/revoke`, { method: 'POST' })).status, 200);
+  assert.equal((await cw(key, '/api/cowork/jobs')).status, 401, 'mã đã thu hồi');
+  r = await owner.req('/api/audit?action=cowork_delivered');
+  assert.equal(r.status, 200);
+  step('Cowork thiết kế hình: bật theo Trang, mã kết nối, nhận việc, tải hình, giao, gắn vào bài, thêm phương án, connector MCP, đúng quyền');
 }
 
 // 10g. Kho ảnh, video theo Fanpage; chọn model Claude; tương tác 7/15/30 ngày; cân chỉnh tỷ trọng; thay bộ mẫu
@@ -911,7 +1034,7 @@ step('lịch đăng: gửi duyệt, từ chối, duyệt đăng ảnh, chọn Tr
   r = await viewer.req('/api/media?page_id=111');
   assert.equal(r.status, 404, 'biên tập không xem kho Trang không được giao');
   r = await owner.req('/api/media?page_id=111&source=ai');
-  assert.equal(r.data.items.length, 1);
+  assert.equal(r.data.items.filter((x) => !x.note.startsWith('Cowork')).length, 1);
   r = await owner.req(`/api/media/${m1.id}`, { method: 'PATCH', body: { name: 'Tem QR sầu riêng', note: 'đã sửa' } });
   assert.equal(r.status, 200, JSON.stringify(r.data));
   r = await owner.req('/api/content', { method: 'POST', body: { page_ids: ['111'], message: 'Bài có ảnh từ kho', media_ids: [m1.id] } });
