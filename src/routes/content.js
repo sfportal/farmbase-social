@@ -211,6 +211,23 @@ async function updateScheduled(request, env, user, row) {
 }
 
 // POST /api/content/:id/submit
+// POST /api/content/:id/time { scheduled_at }: chỉ đổi giờ đăng của bài chưa đăng (nháp, chờ duyệt, bị từ chối, lỗi).
+// Dùng ở trang Trợ lý AI để sửa nhanh ngày đăng mà không mở khung soạn bài.
+export async function updateContentTime(request, env, user, id) {
+  const row = await loadItem(env, user, id);
+  if (!canEdit(user, row)) throw new HttpError(403, 'Quý khách chỉ sửa được bài của mình', 'forbidden');
+  if (!EDITABLE.includes(row.status)) throw new HttpError(409, 'Bài đã đăng hoặc đã hẹn giờ. Muốn đổi giờ, mở Lịch đăng để sửa', 'locked');
+  const body = await readJson(request);
+  const t = now();
+  const v = Math.floor(Number(body.scheduled_at));
+  if (!Number.isFinite(v) || v <= 0) throw new HttpError(400, 'Thời gian đăng không hợp lệ', 'bad_time');
+  if (v < t + MIN_SCHEDULE) throw new HttpError(400, 'Giờ đăng cần cách hiện tại ít nhất 10 phút', 'bad_time');
+  if (v > t + MAX_SCHEDULE) throw new HttpError(400, 'Chỉ hẹn giờ trong vòng 30 ngày tới', 'bad_time');
+  await env.DB.prepare('UPDATE social_content SET scheduled_at = ?, updated_at = ? WHERE id = ?').bind(v, t, row.id).run();
+  await audit(env, request, user.id, 'post_time_changed', snippet(row.message), { id: row.id, from: row.scheduled_at || null, to: v });
+  return json({ item: shape(await loadItem(env, user, row.id), t) });
+}
+
 export async function submitContent(request, env, user, id) {
   const row = await loadItem(env, user, id);
   if (!canEdit(user, row)) throw new HttpError(403, 'Quý khách chỉ gửi duyệt được bài của mình', 'forbidden');
