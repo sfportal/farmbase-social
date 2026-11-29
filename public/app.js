@@ -2583,10 +2583,10 @@ async function viewAssistant() {
       ${a.models ? modelBox(a) : `<div class="muted small">${me.role === 'owner' ? 'Để dùng Claude: thêm biến bí mật ANTHROPIC_API_KEY trong Cloudflare (Worker farmbase-social, Settings, Variables and Secrets). Chưa có thì hệ thống dùng Workers AI miễn phí.' : ''}</div>`}
       <div class="stat"><span class="n">${usage.usd ? `~${usage.usd.toLocaleString('vi-VN')} USD` : '0 USD'}</span> <span class="muted small">ước tính tháng này${usage.rows.length ? ` · ${usage.rows.reduce((x, r) => x + r.calls, 0)} lượt gọi` : ''}</span></div>
       <div class="muted small">Claude điều phối: Sonnet viết bài và prompt hình, Haiku tự kiểm tra; Workers AI miễn phí đọc tin báo hằng ngày. AI chỉ đọc bản tóm tắt chủ đề và kiến thức; phần hướng dẫn cố định được cache; mỗi Trang 1 lần lập kế hoạch mỗi tuần.</div></div></div>
+    ${keysHtml}
     ${engagementHtml(a)}
     <h2 class="sec">Bài trợ lý soạn, chờ duyệt</h2>${draftsHtml}
     <details class="card" id="ahistbox"><summary><b>Danh sách bài AI đã soạn</b> <span class="muted small">(đã duyệt, hẹn giờ, đã đăng, từ chối)</span></summary><div id="ahist" class="muted">Đang tải…</div></details>
-    ${keysHtml}
     ${promptsHtml(a)}
     <h2 class="sec">Kế hoạch tuần</h2>${plansHtml}`;
   bindPrompts(v, lib);
