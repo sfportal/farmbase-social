@@ -1,8 +1,8 @@
 // Ảnh, video thành prompt (image to prompt, video to prompt) cho Thư viện prompt.
 // Cách làm theo các dự án mã nguồn mở: CLIP Interrogator, Florence-2, JoyCaption (mô tả ảnh thành prompt),
 // Qwen2.5-VL, LLaVA-Video (đọc video theo các khung hình lấy mẫu đều). Trình duyệt thu nhỏ ảnh và cắt khung hình
-// video (canvas), máy chủ chỉ gửi ảnh JPEG nhỏ cho mô hình thị giác: Claude (nếu có ANTHROPIC_API_KEY),
-// không có thì Llama 4 Scout trên Workers AI (mô hình mở, miễn phí trong hạn mức). Không lưu ảnh lên máy chủ.
+// video (canvas), máy chủ chỉ gửi ảnh JPEG nhỏ cho mô hình thị giác. Mặc định dùng Llama 4 Scout trên Workers AI
+// (mô hình mở, miễn phí trong hạn mức hằng ngày); chỉ dùng Claude (tốn phí) khi người dùng chọn. Không lưu ảnh lên máy chủ.
 import Anthropic from '@anthropic-ai/sdk';
 import { HttpError, json, readJson, now } from '../lib/http.js';
 import { requireRole } from '../lib/auth.js';
@@ -47,23 +47,32 @@ ${note ? `YÊU CẦU THÊM: ${note}\n` : ''}
 Trả JSON {${common}}`;
 }
 
-async function askVision(env, imgs, text) {
-  const provider = aiProvider(env);
+async function askVision(env, imgs, text, engine) {
+  let provider = aiProvider(env);
   if (!provider) throw new HttpError(503, 'Chưa cài AI cho hệ thống', 'no_ai');
+  if (provider !== 'fake') {
+    if (engine === 'claude') {
+      if (!env.ANTHROPIC_API_KEY) throw new HttpError(400, 'Hệ thống chưa cài khóa Claude, vui lòng chọn AI miễn phí', 'no_claude');
+      provider = 'claude';
+    } else {
+      // Ưu tiên miễn phí: Workers AI; chỉ khi không bật Workers AI mới dùng Claude
+      provider = env.AI ? 'workers' : env.ANTHROPIC_API_KEY ? 'claude' : null;
+      if (!provider) throw new HttpError(503, 'Chưa bật Workers AI để đọc hình', 'no_ai');
+    }
+  }
   if (provider === 'fake') {
     return { provider, text: JSON.stringify({ title: 'Vườn sầu riêng buổi sáng', summary: 'Nông dân kiểm tra trái sầu riêng trong vườn.', prompt_vi: '1. Chủ thể: trái sầu riêng trên cành\n2. Bối cảnh: vườn sầu riêng buổi sáng\n3. Bố cục và khổ hình: 4:5, chủ thể giữa khung\n4. Góc máy, ống kính: 50mm, ngang tầm mắt\n5. Ánh sáng: nắng sớm xiên qua tán lá\n6. Màu sắc, chất liệu: xanh lá, vỏ gai rõ\n7. Chữ trên hình: không\n8. Phong cách và yêu cầu kỹ thuật: ảnh thật, sắc nét', prompt_en: 'Photorealistic durian fruit hanging on a branch in an orchard at sunrise, soft side light, 50mm lens, 4:5.', negative: 'vector, 3D, chữ méo', tags: ['sầu riêng', 'vườn', 'ảnh thật'], aspect: '4:5', style: 'Ảnh thật', camera: 'Đẩy máy chậm', pace: 'Chậm', storyline: 'Mở bằng vườn, cận trái, kết bằng nông dân mỉm cười.', storyboard: '0–3s: toàn cảnh vườn\n3–6s: cận trái sầu riêng' }) };
   }
   try {
     if (provider === 'claude') {
       const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
-      const model = (await claudeModels(env)).write;
+      const model = (await claudeModels(env)).fast; // Claude Haiku: rẻ nhất trong các model Claude
       const res = await client.messages.create({
         model, max_tokens: 3000, system: SYSTEM,
         messages: [{ role: 'user', content: [...imgs.map((i) => ({ type: 'image', source: { type: 'base64', media_type: i.type, data: i.data } })), { type: 'text', text }] }],
       });
       return { provider, text: res.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n') };
     }
-    if (!env.AI) throw new HttpError(503, 'Chưa bật Workers AI để đọc hình', 'no_ai');
     const out = await env.AI.run(VISION_MODEL, {
       messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: [...imgs.map((i) => ({ type: 'image_url', image_url: { url: `data:${i.type};base64,${i.data}` } })), { type: 'text', text }] }],
       max_tokens: 2500, temperature: 0.4,
@@ -73,7 +82,7 @@ async function askVision(env, imgs, text) {
   } catch (e) {
     if (e instanceof HttpError) throw e;
     console.error('vision', provider, e?.message);
-    throw new HttpError(502, provider === 'claude' ? `Claude báo lỗi: ${String(e?.message || '').slice(0, 200)}` : 'AI đọc hình đang bận hoặc hết lượt miễn phí trong ngày, vui lòng thử lại sau', 'ai_error');
+    throw new HttpError(502, provider === 'claude' ? `Claude báo lỗi: ${String(e?.message || '').slice(0, 200)}` : `AI miễn phí đang bận hoặc hết lượt trong ngày, vui lòng thử lại sau${env.ANTHROPIC_API_KEY ? ' hoặc chọn Claude' : ''}`, 'ai_error');
   }
 }
 
@@ -85,7 +94,8 @@ export async function mediaToPrompt(request, env, user) {
   const imgs = readImages(body, kind);
   const duration = Math.min(Math.max(Math.round(Number(body.duration) || 0), 0), 3600);
   const note = typeof body.note === 'string' ? body.note.trim().slice(0, 500) : '';
-  const { text, provider } = await askVision(env, imgs, userPrompt(kind, imgs.length, duration, note));
+  const engine = body.engine === 'claude' ? 'claude' : 'free';
+  const { text, provider } = await askVision(env, imgs, userPrompt(kind, imgs.length, duration, note), engine);
   const r = parseJson(text) || {};
   const res = {
     kind,
@@ -102,14 +112,14 @@ export async function mediaToPrompt(request, env, user) {
     storyline: kind === 'video' ? tidy(r.storyline, 1500) : '',
     storyboard: kind === 'video' ? tidy(r.storyboard, 3000) : '',
   };
-  if (res.prompt_vi.length < 40 && res.prompt_en.length < 40) throw new HttpError(502, 'AI chưa trả về prompt, vui lòng thử lại', 'ai_empty');
+  if (res.prompt_vi.length < 40 && res.prompt_en.length < 40) throw new HttpError(502, `AI chưa trả về prompt, vui lòng thử lại${provider === 'workers' && env.ANTHROPIC_API_KEY ? ' hoặc chọn Claude' : ''}`, 'ai_empty');
   // Gợi ý mẫu gần nhất trong Thư viện prompt để Quý khách đối chiếu
   const lib = await promptLibrary(env);
   const similar = pickMediaTemplates(lib, `${res.title} ${res.summary} ${res.tags.join(' ')}`, kind, /10\.?000/.test(res.summary), 3)
     .map((id) => ({ id, name: lib[id].n }));
   const issues = ruleCheck(`${res.summary}\n${res.prompt_vi}\n${res.storyline}\n${res.storyboard}`, {});
   await audit(env, request, user.id, 'media_to_prompt', `${kind === 'video' ? 'Video' : 'Ảnh'} thành prompt · ${res.title}`.slice(0, 80));
-  return json({ ...res, frames: imgs.length, similar, issues, provider: PROVIDER_LABELS[provider] });
+  return json({ ...res, frames: imgs.length, similar, issues, provider: PROVIDER_LABELS[provider], free: provider !== 'claude' });
 }
 
 // POST /api/prompt/extra { name, kind, text, keywords, why }: lưu prompt vào mục Prompt bổ sung (mã bs-NN), trợ lý dùng cho bài sau.
@@ -127,4 +137,10 @@ export async function savePromptExtra(request, env, user) {
   await putSetting(env, 'prompt_extra', extra, user.id);
   await audit(env, request, user.id, 'prompt_extra_added', `${id} · ${name}`.slice(0, 80));
   return json({ ok: true, id });
+}
+
+// GET /api/prompt/from-media: cho trang biết có Claude để chọn hay không (mặc định luôn dùng AI miễn phí)
+export async function mediaToPromptInfo(request, env, user) {
+  if (user.role === 'agent') throw new HttpError(403, 'Không có quyền', 'forbidden');
+  return json({ free: !!env.AI || env.AI_FAKE_REPLY !== undefined, claude: !!env.ANTHROPIC_API_KEY });
 }

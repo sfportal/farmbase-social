@@ -133,6 +133,7 @@ const ROUTES = [
   ['GET', '/api/ads/accounts/:id/campaigns', ads.accountCampaigns],
   ['GET', '/api/ads/campaigns/:id', ads.campaignDetail],
   ['GET', '/api/prompt/lien-he', prompt.promptContact, { public: true }],
+  ['GET', '/api/prompt/from-media', m2p.mediaToPromptInfo],
   ['POST', '/api/prompt/from-media', m2p.mediaToPrompt],
   ['POST', '/api/prompt/extra', m2p.savePromptExtra],
   ['GET', '/api/fb/connect', fb.fbConnect, { nav: true }],
