@@ -131,6 +131,7 @@ function navItems() {
     { r: 'lich-dang', label: 'Lịch đăng', ic: 'cal', sec: '' },
     ...(staff ? [{ r: 'tro-ly', label: 'Trợ lý AI', ic: 'ai', sec: 'Nội dung' }, { r: 'chu-de', label: 'Chủ đề nội dung', ic: 'topic', sec: 'Nội dung' }, { r: 'kho-media', label: 'Kho ảnh, video', ic: 'media', sec: 'Nội dung' }, { r: 'nguon-noi-dung', label: 'Nguồn nội dung', ic: 'src', sec: 'Nội dung' }, { r: 'video-tham-khao', label: 'Video tham khảo', ic: 'play', sec: 'Nội dung' }] : []),
     { r: 'thu-vien-prompt', href: '/prompt/', label: 'Thư viện prompt', ic: 'lib', sec: 'Nội dung' },
+    ...(staff ? [{ r: 'anh-thanh-prompt', label: 'Ảnh, video thành prompt', ic: 'media', sec: 'Nội dung' }] : []),
     { r: 'bai-dang', label: 'Bài đăng', ic: 'post', sec: 'Hiệu quả' },
     { r: 'bao-cao', label: 'Báo cáo', ic: 'report', sec: 'Hiệu quả' },
     ...(staff ? [{ r: 'doi-thu', label: 'Theo dõi đối thủ', ic: 'spy', sec: 'Hiệu quả' }] : []),
@@ -2045,7 +2046,7 @@ const ACTIONS = {
   post_created: 'Soạn bài nháp', post_updated: 'Sửa bài', post_time_changed: 'Đổi giờ đăng', post_submitted: 'Gửi duyệt bài', post_rejected: 'Từ chối bài',
   post_published: 'Đăng bài lên Fanpage', post_scheduled: 'Hẹn giờ đăng bài', post_publish_failed: 'Đăng bài lỗi',
   post_cancelled: 'Hủy lịch đăng', post_rescheduled: 'Sửa bài hẹn giờ', page_style_updated: 'Thiết lập footer Fanpage', source_added: 'Thêm nguồn nội dung', competitor_added: 'Thêm đối thủ', competitor_updated: 'Sửa đối thủ', competitor_removed: 'Xóa đối thủ', competitor_item_added: 'Lưu quảng cáo, bài đối thủ', competitor_item_removed: 'Xóa mục đối thủ', competitors_fetched: 'Cập nhật dữ liệu đối thủ', competitor_report: 'AI tổng hợp đối thủ', video_keywords_updated: 'Sửa từ khóa video tham khảo', videos_fetched: 'Lấy video tham khảo', videos_searched: 'Tìm video YouTube', video_added: 'Lưu video tham khảo', source_removed: 'Bỏ nguồn nội dung', post_deleted: 'Xóa bài nháp',
-  media_uploaded: 'Tải ảnh/video lên', media_updated: 'Sửa thông tin ảnh/video', media_deleted: 'Xóa ảnh/video khỏi kho', ai_models_updated: 'Đổi model Claude', prompt_accepted: 'Thêm prompt bổ sung', prompt_dismissed: 'Bỏ qua prompt đề xuất', rules_updated: 'Sửa quy định đăng bài', ai_written: 'AI viết bài', ai_media_prompt: 'AI tạo prompt hình ảnh, video',
+  media_uploaded: 'Tải ảnh/video lên', media_updated: 'Sửa thông tin ảnh/video', media_deleted: 'Xóa ảnh/video khỏi kho', ai_models_updated: 'Đổi model Claude', prompt_accepted: 'Thêm prompt bổ sung', prompt_dismissed: 'Bỏ qua prompt đề xuất', rules_updated: 'Sửa quy định đăng bài', ai_written: 'AI viết bài', ai_media_prompt: 'AI tạo prompt hình ảnh, video', media_to_prompt: 'Ảnh, video thành prompt', prompt_extra_added: 'Lưu prompt bổ sung',
   inbox_replied: 'Trả lời khách', autoreply_updated: 'Sửa tự trả lời bình luận',
   topics_seeded: 'Nạp bộ chủ đề mẫu', topics_replaced: 'Thay bộ chủ đề mẫu', topic_created: 'Thêm chủ đề', topic_updated: 'Sửa chủ đề', topic_deleted: 'Xóa chủ đề', page_brief_updated: 'Sửa hồ sơ Fanpage',
   knowledge_added: 'Nạp tài liệu', knowledge_updated: 'Sửa tài liệu kiến thức', knowledge_deleted: 'Xóa kiến thức', suggestion_accepted: 'Chấp nhận đề xuất chủ đề', suggestion_dismissed: 'Bỏ qua đề xuất chủ đề',
@@ -2777,6 +2778,123 @@ async function subTopicsOf(pageId) {
 }
 const topicOptions = (subs, sel) => `<option value="">Chưa gắn chủ đề</option>${subs.map((c) => `<option value="${c.id}" ${Number(sel) === c.id ? 'selected' : ''}>${esc(c.parent)} › ${esc(c.title)}</option>`).join('')}`;
 
+// ---------- Ảnh, video thành prompt (image to prompt, video to prompt) ----------
+// Trình duyệt thu nhỏ ảnh, cắt khung hình video bằng canvas rồi gửi ảnh JPEG nhỏ cho AI đọc hình.
+const m2pState = { kind: 'image', frames: 6, imgs: [], duration: 0, name: '', res: null };
+function canvasJpeg(src, w0, h0, maxSide, q = 0.82) {
+  const k = Math.min(1, maxSide / Math.max(w0, h0));
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(w0 * k)); c.height = Math.max(1, Math.round(h0 * k));
+  c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
+  let out = c.toDataURL('image/jpeg', q);
+  while (out.length > 380000 && q > 0.4) { q -= 0.1; out = c.toDataURL('image/jpeg', q); }
+  return out;
+}
+function m2pLoadImage(url) {
+  return new Promise((ok, bad) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => bad(new Error('Không đọc được ảnh này')); im.src = url; });
+}
+async function m2pFrames(url, n) {
+  const v = document.createElement('video');
+  v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = url;
+  await new Promise((ok, bad) => { v.onloadedmetadata = ok; v.onerror = () => bad(new Error('Trình duyệt không đọc được video này (nên dùng MP4)')); });
+  const d = Number.isFinite(v.duration) ? v.duration : 0;
+  if (!d || !v.videoWidth) throw new Error('Không đọc được thời lượng video');
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const t = Math.min(d - 0.05, (d * (i + 0.5)) / n);
+    await new Promise((ok) => { v.onseeked = ok; v.currentTime = t; });
+    out.push(canvasJpeg(v, v.videoWidth, v.videoHeight, 640, 0.75));
+  }
+  return { imgs: out, duration: Math.round(d) };
+}
+async function m2pRead(url, kind) {
+  if (kind === 'video') { const r = await m2pFrames(url, m2pState.frames); m2pState.imgs = r.imgs; m2pState.duration = r.duration; }
+  else { const im = await m2pLoadImage(url); m2pState.imgs = [canvasJpeg(im, im.naturalWidth, im.naturalHeight, 1024)]; m2pState.duration = 0; }
+}
+function m2pResultHtml(r) {
+  const can = me.role === 'owner' || me.role === 'manager';
+  const box = (k, label, val, rows = 6) => val ? `<div class="m2pf"><div class="row between"><label for="m2p-${k}">${label}</label><button class="btn ghost sm" data-m2pcopy="${k}">Sao chép</button></div><textarea id="m2p-${k}" rows="${rows}">${esc(val)}</textarea></div>` : '';
+  return `<div class="card m2pres"><div class="row between"><h2 style="margin:0">${esc(r.title)}</h2><span class="muted small">${esc(r.provider || '')} · ${r.kind === 'video' ? `${r.frames} khung hình` : 'ảnh'}</span></div>
+    ${r.summary ? `<p>${esc(r.summary)}</p>` : ''}
+    ${r.issues?.length ? `<div class="alert warn">Cần xem lại: ${r.issues.map(esc).join('; ')}</div>` : ''}
+    <div class="m2pmeta">${r.aspect ? `<span class="tag">Khổ ${esc(r.aspect)}</span>` : ''}${r.style ? `<span class="tag">${esc(r.style)}</span>` : ''}${(r.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join('')}</div>
+    ${box('vi', 'Prompt tiếng Việt (8 mục)', r.prompt_vi, 10)}
+    ${box('en', 'Prompt tiếng Anh (dán vào Midjourney, Flux, Veo, Kling...)', r.prompt_en, 6)}
+    ${box('neg', 'Cần tránh (negative prompt)', r.negative, 2)}
+    ${r.kind === 'video' ? `${box('cam', 'Máy quay và nhịp dựng', [r.camera, r.pace].filter(Boolean).join('\n'), 3)}${box('story', 'Storyline', r.storyline, 4)}${box('board', 'Storyboard', r.storyboard, 8)}` : ''}
+    ${r.similar?.length ? `<div class="muted small">Mẫu gần nhất trong <a href="/prompt/" target="_blank" rel="noopener">Thư viện prompt</a>: ${r.similar.map((x) => `${esc(x.id)} · ${esc(x.name)}`).join('; ')}</div>` : ''}
+    <div class="row" style="margin-top:12px"><button class="btn ghost" id="m2pall">Sao chép tất cả</button>${can ? '<button class="btn" id="m2psave">Lưu vào Prompt bổ sung</button>' : ''}</div>
+    ${can ? '<div class="muted small">Lưu vào Prompt bổ sung: prompt có mã bs-NN, hiện ở trang Trợ lý AI và được trợ lý dùng khi viết prompt hình cho bài sau.</div>' : ''}</div>`;
+}
+async function viewMediaPrompt(q) {
+  layout('anh-thanh-prompt', 'Ảnh, video thành prompt', 'Tải ảnh hoặc video mẫu lên, AI đọc hình và viết prompt để tạo lại nội dung tương tự', '');
+  const v = document.getElementById('view');
+  if (q?.get('kind') === 'video' || q?.get('kind') === 'image') m2pState.kind = q.get('kind');
+  const draw = () => {
+    const k = m2pState.kind;
+    v.innerHTML = `<div class="card m2p"><div class="seg" role="tablist"><button class="${k === 'image' ? 'on' : ''}" data-m2pkind="image">Ảnh thành prompt</button><button class="${k === 'video' ? 'on' : ''}" data-m2pkind="video">Video thành prompt</button></div>
+      <label class="m2pdrop" id="m2pdrop" for="m2pfile"><input id="m2pfile" type="file" accept="${k === 'video' ? 'video/mp4,video/quicktime,video/webm' : 'image/jpeg,image/png,image/webp,image/gif'}" hidden>
+        <b>${k === 'video' ? 'Chọn hoặc kéo thả video (MP4)' : 'Chọn, kéo thả hoặc dán (Ctrl+V) ảnh'}</b><span class="muted small">${k === 'video' ? 'Hệ thống cắt khung hình đều theo thời gian ngay trên máy, không tải video lên máy chủ.' : 'Ảnh được thu nhỏ ngay trên máy trước khi gửi cho AI đọc, không lưu lên máy chủ.'} Có thể mở file từ <a href="#/kho-media">Kho ảnh, video</a> rồi bấm "Tạo prompt từ file này".</span></label>
+      <div id="m2pprev" class="m2pprev">${m2pState.imgs.map((x) => `<img src="${x}" alt="">`).join('')}</div>
+      ${m2pState.name ? `<div class="muted small">${esc(m2pState.name)}${m2pState.duration ? ` · ${m2pState.duration} giây` : ''}</div>` : ''}
+      <div class="grid g3">${k === 'video' ? `<div><label for="m2pn">Số khung hình đọc</label><select id="m2pn">${[4, 6, 8].map((n) => `<option ${n === m2pState.frames ? 'selected' : ''}>${n}</option>`).join('')}</select></div>` : ''}
+        <div style="grid-column:span 2"><label for="m2pnote">Yêu cầu thêm (không bắt buộc)</label><input id="m2pnote" maxlength="500" placeholder="Ví dụ: đổi bối cảnh sang vườn cà phê, giữ bố cục và ánh sáng"></div></div>
+      <div class="row"><button class="btn" id="m2pgo" ${m2pState.imgs.length ? '' : 'disabled'}>Tạo prompt</button><span class="muted small" id="m2pmsg"></span></div></div>
+      <div id="m2pout">${m2pState.res && m2pState.res.kind === k ? m2pResultHtml(m2pState.res) : ''}</div>
+      <details class="card m2pabout"><summary>Giải pháp và mã nguồn mở tham khảo</summary>
+        <ul class="small"><li>Đọc hình: Claude (khi có khóa Anthropic), không có thì Llama 4 Scout, mô hình mở chạy trên Workers AI của Cloudflare.</li>
+        <li>Video thành prompt: cắt 4–8 khung hình đều theo thời gian rồi cho AI đọc theo thứ tự, cách làm của Qwen2.5-VL và LLaVA-Video.</li>
+        <li>Ảnh thành prompt: mô tả theo chủ thể, bối cảnh, bố cục, ống kính, ánh sáng, phong cách, như CLIP Interrogator, Florence-2, JoyCaption.</li>
+        <li>Muốn chạy hoàn toàn trên máy riêng: có thể cài JoyCaption hoặc Qwen2.5-VL qua Ollama, ComfyUI; hệ thống hiện chưa cần.</li></ul></details>`;
+    v.querySelectorAll('[data-m2pkind]').forEach((b) => (b.onclick = () => { if (m2pState.kind === b.dataset.m2pkind) return; m2pState.kind = b.dataset.m2pkind; m2pState.imgs = []; m2pState.name = ''; m2pState.duration = 0; draw(); }));
+    const msg = (t) => { const el = document.getElementById('m2pmsg'); if (el) el.textContent = t; };
+    const take = async (url, name, kindOf) => {
+      if (kindOf && kindOf !== m2pState.kind) { m2pState.kind = kindOf; }
+      msg(m2pState.kind === 'video' ? 'Đang cắt khung hình…' : 'Đang đọc ảnh…');
+      try { await m2pRead(url, m2pState.kind); m2pState.name = name; draw(); } catch (e) { toast(e.message); msg(''); }
+    };
+    const fileIn = document.getElementById('m2pfile');
+    const onFile = (f) => { if (!f) return; const kindOf = f.type.startsWith('video/') ? 'video' : f.type.startsWith('image/') ? 'image' : ''; if (!kindOf) { toast('Chỉ nhận ảnh hoặc video'); return; } take(URL.createObjectURL(f), f.name, kindOf); };
+    fileIn.onchange = () => onFile(fileIn.files[0]);
+    const drop = document.getElementById('m2pdrop');
+    drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('over'); };
+    drop.ondragleave = () => drop.classList.remove('over');
+    drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('over'); onFile(e.dataTransfer.files[0]); };
+    document.onpaste = (e) => { if (location.hash.indexOf('#/anh-thanh-prompt') !== 0) { document.onpaste = null; return; } const f = [...(e.clipboardData?.files || [])][0]; if (f) onFile(f); };
+    const nSel = document.getElementById('m2pn');
+    if (nSel) nSel.onchange = () => { m2pState.frames = Number(nSel.value) || 6; };
+    document.getElementById('m2pgo').onclick = async (e) => {
+      const b = e.currentTarget; b.disabled = true; msg('AI đang đọc hình và viết prompt…');
+      try {
+        m2pState.res = await api('/api/prompt/from-media', { method: 'POST', body: { kind: m2pState.kind, images: m2pState.imgs, duration: m2pState.duration, note: document.getElementById('m2pnote').value } });
+        document.getElementById('m2pout').innerHTML = m2pResultHtml(m2pState.res); bindOut(); msg('');
+        document.getElementById('m2pout').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } catch (er) { toast(er.message); msg(''); }
+      b.disabled = false;
+    };
+    bindOut();
+  };
+  const bindOut = () => {
+    const r = m2pState.res; if (!r) return;
+    const cp = async (t) => { try { await navigator.clipboard.writeText(t); toast('Đã sao chép'); } catch { toast('Không sao chép được, vui lòng chép tay'); } };
+    v.querySelectorAll('[data-m2pcopy]').forEach((b) => (b.onclick = () => cp(document.getElementById(`m2p-${b.dataset.m2pcopy}`).value)));
+    const all = () => [['Prompt tiếng Việt', 'vi'], ['Prompt tiếng Anh', 'en'], ['Cần tránh', 'neg'], ['Máy quay và nhịp dựng', 'cam'], ['Storyline', 'story'], ['Storyboard', 'board']]
+      .map(([l, k]) => { const el = document.getElementById(`m2p-${k}`); return el && el.value.trim() ? `${l}:\n${el.value.trim()}` : ''; }).filter(Boolean).join('\n\n');
+    const ab = document.getElementById('m2pall'); if (ab) ab.onclick = () => cp(all());
+    const sb = document.getElementById('m2psave');
+    if (sb) sb.onclick = async () => {
+      sb.disabled = true;
+      try { const x = await api('/api/prompt/extra', { method: 'POST', body: { name: r.title, kind: r.kind, text: all(), keywords: (r.tags || []).join(', '), why: r.summary } }); toast(`Đã lưu vào Prompt bổ sung, mã ${x.id}`); sb.textContent = `Đã lưu (${x.id})`; } catch (e) { toast(e.message); sb.disabled = false; }
+    };
+  };
+  draw();
+  const src = q?.get('src');
+  if (src && src.startsWith('/api/media/file/')) {
+    const msgEl = document.getElementById('m2pmsg'); if (msgEl) msgEl.textContent = 'Đang đọc file từ kho…';
+    try { await m2pRead(src, m2pState.kind); m2pState.name = 'File trong Kho ảnh, video'; draw(); } catch (e) { toast(e.message); }
+  }
+}
+
 async function viewMedia(q) {
   layout('kho-media', 'Kho ảnh, video', 'Ảnh, video của từng Fanpage: tải lên hoặc do AI tạo, gắn chủ đề để dùng lại khi đăng bài', '<div class="muted">Đang tải…</div>');
   const pick = await topicPagePick();
@@ -2836,7 +2954,7 @@ function openMediaItem(x, subs, canDelete, done) {
     ${x.used.length ? `<div class="tf"><div class="muted small">Đang dùng trong bài</div>${x.used.map((u) => `<div class="small">• ${esc((CSTATUS[u.status] || [u.status])[0])}: ${esc(u.line)}</div>`).join('')}</div>` : ''}
     <div class="row"><button type="button" class="btn ghost sm" id="mcopy">Sao chép đường dẫn</button><button type="button" class="btn ghost sm" id="mpost">Tạo bài với file này</button></div>
     <div id="mmsg2"></div>
-    <div class="actions">${canDelete ? `<button class="btn ghost danger" id="mdel" ${x.used.length ? 'disabled title="File đang dùng trong bài"' : ''}>Xóa khỏi kho</button>` : ''}<button class="btn ghost" data-close>Đóng</button><button class="btn" id="msave">Lưu</button></div>`,
+    <div class="actions"><a class="btn ghost" href="#/anh-thanh-prompt?src=${encodeURIComponent(x.url)}&kind=${x.kind === 'video' ? 'video' : 'image'}" data-close>Tạo prompt từ file này</a>${canDelete ? `<button class="btn ghost danger" id="mdel" ${x.used.length ? 'disabled title="File đang dùng trong bài"' : ''}>Xóa khỏi kho</button>` : ''}<button class="btn ghost" data-close>Đóng</button><button class="btn" id="msave">Lưu</button></div>`,
   (m, close) => {
     m.querySelector('[data-close]').onclick = close;
     m.querySelector('#mcopy').onclick = async () => { try { await navigator.clipboard.writeText(full); toast('Đã sao chép đường dẫn'); } catch { m.querySelector('#mmsg2').innerHTML = `<div class="small">${esc(full)}</div>`; } };
@@ -2891,6 +3009,7 @@ async function render() {
       case 'chu-de': return me.role !== 'agent' ? await viewTopics(q) : go('tong-quan');
       case 'tro-ly': return me.role !== 'agent' ? await viewAssistant() : go('tong-quan');
       case 'kho-media': return me.role !== 'agent' ? await viewMedia(q) : go('tong-quan');
+      case 'anh-thanh-prompt': return me.role !== 'agent' ? await viewMediaPrompt(q) : go('tong-quan');
       case 'quang-cao': return me.role === 'owner' || me.role === 'manager' ? await viewAds(q) : go('tong-quan');
       case 'lich-dang': return await viewCalendar(q);
       case 'quy-dinh': return await viewRules();

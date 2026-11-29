@@ -11,6 +11,7 @@ import * as writing from './routes/writing.js';
 import * as inbox from './routes/inbox.js';
 import * as ads from './routes/ads.js';
 import * as prompt from './routes/prompt.js';
+import * as m2p from './routes/media2prompt.js';
 import * as report from './routes/report.js';
 import * as sources from './routes/sources.js';
 import * as overviewR from './routes/overview.js';
@@ -132,6 +133,8 @@ const ROUTES = [
   ['GET', '/api/ads/accounts/:id/campaigns', ads.accountCampaigns],
   ['GET', '/api/ads/campaigns/:id', ads.campaignDetail],
   ['GET', '/api/prompt/lien-he', prompt.promptContact, { public: true }],
+  ['POST', '/api/prompt/from-media', m2p.mediaToPrompt],
+  ['POST', '/api/prompt/extra', m2p.savePromptExtra],
   ['GET', '/api/fb/connect', fb.fbConnect, { nav: true }],
   ['GET', '/api/fb/callback', fb.fbCallback, { nav: true }],
 ];

@@ -760,6 +760,26 @@ step('lịch đăng: gửi duyệt, từ chối, duyệt đăng ảnh, chọn Tr
   assert.ok(!r.data.drafts.some((x) => x.id === mpItem.id), 'bài tự soạn có prompt không lẫn vào danh sách trợ lý AI');
   r = await owner.req(`/api/content/${mpItem.id}`, { method: 'DELETE' });
   assert.equal(r.status, 200);
+  // Ảnh, video thành prompt: AI đọc hình, gợi ý mẫu gần nhất, lưu vào Prompt bổ sung
+  const PX = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  r = await viewer.req('/api/prompt/from-media', { method: 'POST', body: { kind: 'image', images: ['data:text/html;base64,PGgxPg=='] } });
+  assert.equal(r.status, 400, 'chỉ nhận ảnh');
+  r = await viewer.req('/api/prompt/from-media', { method: 'POST', body: { kind: 'image', images: [] } });
+  assert.equal(r.status, 400, 'chưa chọn ảnh');
+  r = await cs.req('/api/prompt/from-media', { method: 'POST', body: { kind: 'image', images: [PX] } });
+  assert.equal(r.status, 403, 'CSKH không dùng');
+  r = await viewer.req('/api/prompt/from-media', { method: 'POST', body: { kind: 'image', images: [PX] } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.ok(r.data.prompt_vi && r.data.prompt_en && r.data.storyboard === '' && r.data.frames === 1, 'ảnh có prompt Việt, Anh, không storyboard');
+  assert.ok(r.data.similar.length && r.data.similar.every((x) => LIB[x.id]?.k === 'image' || /^bs-/.test(x.id)), 'gợi ý mẫu ảnh gần nhất');
+  r = await viewer.req('/api/prompt/from-media', { method: 'POST', body: { kind: 'video', images: Array(12).fill(PX), duration: 9 } });
+  assert.equal(r.status, 200); assert.equal(r.data.frames, 8, 'tối đa 8 khung hình'); assert.ok(r.data.storyboard, 'video có storyboard');
+  r = await viewer.req('/api/prompt/extra', { method: 'POST', body: { name: 'Thử', kind: 'image', text: 'x'.repeat(50) } });
+  assert.equal(r.status, 403, 'chỉ Chủ hệ thống, Quản lý lưu Prompt bổ sung');
+  r = await owner.req('/api/prompt/extra', { method: 'POST', body: { name: 'Vườn sầu riêng buổi sáng', kind: 'image', text: 'Prompt tiếng Việt:\n1. Chủ thể: trái sầu riêng trên cành, ảnh thật' } });
+  assert.equal(r.status, 200, JSON.stringify(r.data)); assert.match(r.data.id, /^bs-\d\d$/);
+  r = await owner.req('/api/assistant?page_id=111');
+  assert.ok(r.data.prompt_extra.some((x) => x.name === 'Vườn sầu riêng buổi sáng'), 'prompt lưu hiện ở Prompt bổ sung');
   // Tổng quan: số liệu hộp thư theo Trang, đúng phân quyền
   r = await owner.req('/api/overview');
   assert.equal(r.status, 200);
@@ -1086,7 +1106,7 @@ step('lịch đăng: gửi duyệt, từ chối, duyệt đăng ảnh, chọn Tr
   assert.ok(r.data.brief.includes('TRỌNG TÂM'), 'hồ sơ Fanpage theo bộ mẫu mới');
   r = await owner.req('/api/media?page_id=111');
   assert.equal(r.data.items.find((x) => x.id === m1.id).topic_id, null, 'file vẫn còn, bỏ gắn chủ đề cũ');
-  // Đề xuất prompt mới cho Thư viện: duyệt thì thành Prompt bổ sung bs-01
+  // Đề xuất prompt mới cho Thư viện: duyệt thì thành Prompt bổ sung bs-NN (bs-01 đã lưu từ Ảnh thành prompt)
   r = await viewer.req('/api/assistant/prompts/suggest', { method: 'POST' });
   assert.equal(r.status, 403);
   r = await owner.req('/api/assistant/prompts/suggest', { method: 'POST' });
@@ -1095,10 +1115,10 @@ step('lịch đăng: gửi duyệt, từ chối, duyệt đăng ảnh, chọn Tr
   assert.equal(r.data.prompt_suggestions.length, 1);
   const ps = r.data.prompt_suggestions[0];
   r = await owner.req(`/api/assistant/prompts/${ps.sid}/accept`, { method: 'POST' });
-  assert.equal(r.data.id, 'bs-01');
+  assert.equal(r.data.id, 'bs-02');
   r = await owner.req('/api/assistant?page_id=111');
   assert.equal(r.data.prompt_suggestions.length, 0);
-  assert.equal(r.data.prompt_extra[0].id, 'bs-01');
+  assert.deepEqual(r.data.prompt_extra.map((x) => x.id), ['bs-01', 'bs-02']);
   step('kho ảnh, video theo Fanpage, chọn model Claude, tương tác 7/15/30 ngày, cân chỉnh tỷ trọng, thay bộ mẫu');
 }
 
@@ -1203,6 +1223,9 @@ const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 mkdirSync('test-output', { recursive: true });
 const browser = await chromium.launch();
+// Video mẫu (WebM, Chromium không có H.264) cho phần Video thành prompt; không có ffmpeg thì bỏ qua bước video
+let sampleVideo = '';
+try { execSync('ffmpeg -y -loglevel error -f lavfi -i testsrc=duration=3:size=320x240:rate=10 -c:v libvpx -b:v 200k test-output/mau-video.webm'); sampleVideo = 'test-output/mau-video.webm'; } catch { sampleVideo = ''; }
 const errors = [];
 for (const [label, viewport] of [['may-tinh', { width: 1366, height: 860 }], ['dien-thoai', { width: 390, height: 844 }]]) {
   const ctx = await browser.newContext({ viewport, deviceScaleFactor: 1 });
@@ -1220,7 +1243,7 @@ for (const [label, viewport] of [['may-tinh', { width: 1366, height: 860 }], ['d
   await page.fill('#password', NEW_ADMIN_PW);
   await page.click('button.btn');
   await page.waitForSelector('.stat');
-  for (const route of ['tong-quan', 'hop-thu', 'lich-dang', 'quy-dinh', 'fanpage', 'bai-dang', 'bao-cao', 'quang-cao', 'nguon-noi-dung', 'video-tham-khao', 'doi-thu', 'chu-de', 'tro-ly', 'kho-media', 'nhan-vien', 'nhat-ky', 'tai-khoan']) {
+  for (const route of ['tong-quan', 'hop-thu', 'lich-dang', 'quy-dinh', 'fanpage', 'bai-dang', 'bao-cao', 'quang-cao', 'nguon-noi-dung', 'video-tham-khao', 'doi-thu', 'chu-de', 'tro-ly', 'kho-media', 'anh-thanh-prompt', 'nhan-vien', 'nhat-ky', 'tai-khoan']) {
     await page.goto(`${BASE}/#/${route}`);
     await page.waitForTimeout(['bai-dang', 'lich-dang', 'quang-cao', 'bao-cao', 'nguon-noi-dung', 'video-tham-khao', 'doi-thu', 'chu-de', 'tro-ly', 'kho-media'].includes(route) ? 1200 : 500);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
@@ -1398,6 +1421,24 @@ for (const [label, viewport] of [['may-tinh', { width: 1366, height: 860 }], ['d
     await page.waitForTimeout(800);
     const got = await page.$eval(`[data-dtime="${pid}"]`, (e) => e.value);
     assert.equal(got, want, `${label} trợ lý: giờ đăng không lưu (${got})`);
+  }
+  // Ảnh, video thành prompt: chọn ảnh, AI đọc, hiện prompt; video cắt khung hình trên máy
+  await page.goto(`${BASE}/#/anh-thanh-prompt`);
+  await page.waitForSelector('#m2pfile', { state: 'attached' });
+  await page.setInputFiles('#m2pfile', { name: 'mau.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64') });
+  await page.waitForSelector('#m2pprev img');
+  await page.click('#m2pgo');
+  await page.waitForSelector('.m2pres #m2p-vi');
+  const ovm2p = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  assert.ok(ovm2p <= 1, `${label} ảnh thành prompt: tràn ngang ${ovm2p}px`);
+  await page.screenshot({ path: `test-output/${label}-anh-thanh-prompt.png`, fullPage: true });
+  if (sampleVideo) {
+    await page.click('[data-m2pkind="video"]');
+    await page.setInputFiles('#m2pfile', sampleVideo);
+    await page.waitForFunction(() => document.querySelectorAll('#m2pprev img').length === 6, null, { timeout: 15000 });
+    await page.click('#m2pgo');
+    await page.waitForSelector('.m2pres #m2p-board');
+    await page.screenshot({ path: `test-output/${label}-video-thanh-prompt.png`, fullPage: true });
   }
   await page.goto(`${BASE}/#/kho-media`);
   await page.waitForSelector('.mcard');
