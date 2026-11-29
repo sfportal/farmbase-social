@@ -762,6 +762,73 @@ const CSTATUS = {
   scheduled: ['Đã hẹn giờ', ''], published: ['Đã đăng', 'ok'], failed: ['Đăng lỗi', 'err'],
 };
 const calState = { status: '', page: '', view: 'list', month: '', focus: null };
+// Bộ lọc, sắp xếp trang Lịch đăng (nhớ trên máy). q: tìm chữ; src: ai|manual; when: today|next7|upcoming|past|month; media: has|none; by: người soạn; sort.
+const calFilter = (() => { try { return { q: '', src: '', when: '', media: '', by: '', sort: 'date_desc', ...JSON.parse(localStorage.getItem('fbsCalFilter') || '{}'), q: '' }; } catch { return { q: '', src: '', when: '', media: '', by: '', sort: 'date_desc' }; } })();
+function saveCalFilter() { try { const { q, ...rest } = calFilter; localStorage.setItem('fbsCalFilter', JSON.stringify(rest)); } catch {} }
+const calTime = (c) => (c.status === 'published' ? c.published_at : (c.scheduled_at || c.created_at)) || 0;
+function applyCalFilter(items) {
+  const f = calFilter;
+  const nowS = Date.now() / 1000;
+  const dayStart = Math.floor((nowS + 7 * 3600) / 86400) * 86400 - 7 * 3600;
+  const d = new Date((nowS + 7 * 3600) * 1000);
+  const monthStart = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) / 1000 - 7 * 3600;
+  const monthEnd = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1) / 1000 - 7 * 3600;
+  const q = f.q.trim().toLowerCase().normalize('NFC');
+  let out = items.filter((c) => {
+    const t = calTime(c);
+    if (f.src === 'ai' && !(c.ai && !c.ai.manual)) return false;
+    if (f.src === 'manual' && c.ai && !c.ai.manual) return false;
+    if (f.media === 'has' && !(c.media?.length || c.image_url)) return false;
+    if (f.media === 'none' && (c.media?.length || c.image_url)) return false;
+    if (f.by && String(c.created_by_name || '') !== f.by) return false;
+    if (f.when === 'today' && !(t >= dayStart && t < dayStart + 86400)) return false;
+    if (f.when === 'next7' && !(t >= dayStart && t < dayStart + 7 * 86400)) return false;
+    if (f.when === 'upcoming' && !(t >= nowS)) return false;
+    if (f.when === 'past' && !(t < nowS)) return false;
+    if (f.when === 'month' && !(t >= monthStart && t < monthEnd)) return false;
+    if (q && !`${c.message || ''} ${c.page_name || ''} ${c.created_by_name || ''} ${c.ai?.topic_title || ''}`.toLowerCase().normalize('NFC').includes(q)) return false;
+    return true;
+  });
+  const cmp = {
+    date_desc: (x, y) => calTime(y) - calTime(x),
+    date_asc: (x, y) => calTime(x) - calTime(y),
+    created_desc: (x, y) => (y.created_at || 0) - (x.created_at || 0),
+    updated_desc: (x, y) => (y.updated_at || 0) - (x.updated_at || 0),
+  }[f.sort] || ((x, y) => calTime(y) - calTime(x));
+  out = out.slice().sort(cmp);
+  return out;
+}
+function calFilterHtml() {
+  const o = (v, l, cur) => `<option value="${v}" ${cur === v ? 'selected' : ''}>${l}</option>`;
+  const f = calFilter;
+  const n = ['src', 'when', 'media', 'by'].filter((k) => f[k]).length;
+  return `<details class="calmore" ${window.innerWidth >= 900 || n ? 'open' : ''}><summary>Bộ lọc và sắp xếp${n ? ` (${n} đang lọc)` : ''}</summary><div class="calfil">
+    <div class="grow2"><label for="cfq">Tìm trong bài</label><input id="cfq" type="search" placeholder="Từ khóa, chủ đề, người soạn" value="${esc(f.q)}"></div>
+    <div><label for="cfsrc">Nguồn bài</label><select id="cfsrc">${o('', 'Tất cả', f.src)}${o('ai', 'Trợ lý AI', f.src)}${o('manual', 'Soạn tay', f.src)}</select></div>
+    <div><label for="cfwhen">Thời gian</label><select id="cfwhen">${o('', 'Mọi lúc', f.when)}${o('today', 'Hôm nay', f.when)}${o('next7', '7 ngày tới', f.when)}${o('upcoming', 'Sắp tới', f.when)}${o('past', 'Đã qua', f.when)}${o('month', 'Tháng này', f.when)}</select></div>
+    <div><label for="cfmedia">Hình ảnh</label><select id="cfmedia">${o('', 'Tất cả', f.media)}${o('has', 'Đã có hình', f.media)}${o('none', 'Chưa có hình', f.media)}</select></div>
+    <div><label for="cfby">Người soạn</label><select id="cfby"><option value="">Tất cả</option></select></div>
+    <div><label for="cfsort">Sắp xếp</label><select id="cfsort">${o('date_desc', 'Ngày đăng: mới đến cũ', f.sort)}${o('date_asc', 'Ngày đăng: cũ đến mới', f.sort)}${o('created_desc', 'Mới soạn trước', f.sort)}${o('updated_desc', 'Mới sửa trước', f.sort)}</select></div>
+    <div class="cfreset"><button class="btn ghost sm" id="cfreset" type="button">Bỏ lọc</button></div>
+  </div></details>`;
+}
+function bindCalFilter() {
+  const redraw = () => { saveCalFilter(); drawCalendar(); };
+  const q = document.getElementById('cfq');
+  if (!q) return;
+  let tm;
+  q.oninput = () => { clearTimeout(tm); tm = setTimeout(() => { calFilter.q = q.value; drawCalendar(); }, 200); };
+  for (const [id, k] of [['cfsrc', 'src'], ['cfwhen', 'when'], ['cfmedia', 'media'], ['cfby', 'by'], ['cfsort', 'sort']]) {
+    const el = document.getElementById(id);
+    el.onchange = () => { calFilter[k] = el.value; redraw(); };
+  }
+  document.getElementById('cfreset').onclick = () => {
+    Object.assign(calFilter, { q: '', src: '', when: '', media: '', by: '', sort: 'date_desc' });
+    calState.status = '';
+    for (const [id, v] of [['cfq', ''], ['cfsrc', ''], ['cfwhen', ''], ['cfmedia', ''], ['cfsort', 'date_desc']]) document.getElementById(id).value = v;
+    redraw();
+  };
+}
 const toLocalInput = (t) => { if (!t) return ''; const d = new Date(t * 1000); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
 const dayKey = (t) => new Date(t * 1000).toLocaleDateString('vi-VN', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' });
 
@@ -1138,9 +1205,26 @@ async function loadCalendar() {
   const box = document.getElementById('cal');
   if (!box) return;
   const qs = new URLSearchParams();
-  if (calState.status) qs.set('status', calState.status);
   if (calState.page) qs.set('page_id', calState.page);
-  const d = await api(`/api/content?${qs}`);
+  calData = await api(`/api/content?${qs}`);
+  // Danh sách người soạn cho bộ lọc
+  const bySel = document.getElementById('cfby');
+  if (bySel) {
+    const names = [...new Set(calData.items.map((c) => c.created_by_name).filter(Boolean))].sort((x, y) => x.localeCompare(y, 'vi'));
+    if (calFilter.by && !names.includes(calFilter.by)) calFilter.by = '';
+    bySel.innerHTML = '<option value="">Tất cả</option>' + names.map((n) => `<option ${n === calFilter.by ? 'selected' : ''}>${esc(n)}</option>`).join('');
+  }
+  return drawCalendar();
+}
+let calData = null;
+function drawCalendar() {
+  const box = document.getElementById('cal');
+  if (!box || !calData) return;
+  const base = applyCalFilter(calData.items);
+  const counts = {};
+  for (const c of base) counts[c.status] = (counts[c.status] || 0) + 1;
+  const d = { ...calData, counts, items: calState.status ? base.filter((c) => c.status === calState.status) : base };
+  const filtered = Object.entries(calFilter).some(([k, v]) => k !== 'sort' && v) ;
   const perms = { can_create: d.can_create, can_approve: d.can_approve, media_enabled: d.media_enabled };
   calMedia = !!d.media_enabled;
   const total = Object.values(d.counts).reduce((a, b) => a + b, 0);
@@ -1154,11 +1238,11 @@ async function loadCalendar() {
   const seg = `<div class="seg" role="group" aria-label="Kiểu xem"><button class="${calState.view === 'list' ? 'on' : ''}" data-view="list">Danh sách</button><button class="${calState.view === 'month' ? 'on' : ''}" data-view="month">Lịch tháng</button></div>`;
   if (calState.view === 'month') {
     box.innerHTML = `<div class="calbar"><div class="chips">${chips}</div>${seg}</div>${monthGrid(d.items)}`;
-    box.querySelectorAll('[data-st]').forEach((b) => (b.onclick = () => { calState.status = b.dataset.st; loadCalendar(); }));
-    box.querySelectorAll('[data-view]').forEach((b) => (b.onclick = () => { calState.view = b.dataset.view; loadCalendar(); }));
-    box.querySelectorAll('[data-mon]').forEach((b) => (b.onclick = () => { calState.month = b.dataset.mon; loadCalendar(); }));
+    box.querySelectorAll('[data-st]').forEach((b) => (b.onclick = () => { calState.status = b.dataset.st; drawCalendar(); }));
+    box.querySelectorAll('[data-view]').forEach((b) => (b.onclick = () => { calState.view = b.dataset.view; drawCalendar(); }));
+    box.querySelectorAll('[data-mon]').forEach((b) => (b.onclick = () => { calState.month = b.dataset.mon; drawCalendar(); }));
     box.querySelectorAll('[data-goto]').forEach((b) => (b.onclick = async () => {
-      calState.view = 'list'; await loadCalendar();
+      calState.view = 'list'; drawCalendar();
       const el = document.getElementById(`c-${b.dataset.goto}`);
       if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 2000); }
     }));
@@ -1166,9 +1250,9 @@ async function loadCalendar() {
   }
   box.innerHTML = `<div class="calbar"><div class="chips">${chips}</div>${seg}</div>
     ${d.items.length ? Object.entries(groups).map(([day, list]) => `<h3 class="day">${esc(day)}</h3><div class="card">${list.map((c) => contentCard(c, perms)).join('')}</div>`).join('')
-      : `<div class="card"><p class="muted" style="margin:0">${perms.can_create ? 'Chưa có bài nào. Bấm "Soạn bài" để bắt đầu.' : 'Chưa có bài nào.'}</p></div>`}`;
-  box.querySelectorAll('[data-st]').forEach((b) => (b.onclick = () => { calState.status = b.dataset.st; loadCalendar(); }));
-  box.querySelectorAll('[data-view]').forEach((b) => (b.onclick = () => { calState.view = b.dataset.view; loadCalendar(); }));
+      : `<div class="card"><p class="muted" style="margin:0">${filtered || calState.status ? 'Không có bài nào khớp bộ lọc. Bấm "Bỏ lọc" để xem tất cả.' : perms.can_create ? 'Chưa có bài nào. Bấm "Soạn bài" để bắt đầu.' : 'Chưa có bài nào.'}</p></div>`}`;
+  box.querySelectorAll('[data-st]').forEach((b) => (b.onclick = () => { calState.status = b.dataset.st; drawCalendar(); }));
+  box.querySelectorAll('[data-view]').forEach((b) => (b.onclick = () => { calState.view = b.dataset.view; drawCalendar(); }));
   const byId = Object.fromEntries(d.items.map((c) => [c.id, c]));
   const act = async (btn, fn, ok) => { btn.disabled = true; try { await fn(); toast(ok); loadCalendar(); } catch (e) { toast(e.message); btn.disabled = false; } };
   box.querySelectorAll('[data-c-edit]').forEach((b) => (b.onclick = () => openContentForm(calPages, byId[b.dataset.cEdit], perms)));
@@ -1204,10 +1288,11 @@ async function viewCalendar(q) {
   const { pages } = await api('/api/pages');
   calPages = pages.filter((p) => p.status !== 'disconnected');
   document.getElementById('view').innerHTML = `
-    ${calPages.length ? `<div class="card filters f2"><div><label for="cpg">Fanpage</label><select id="cpg"><option value="">Tất cả Fanpage</option>${calPages.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select></div></div>` : ''}
+    ${calPages.length ? `<div class="card calfilters"><div class="calfil"><div class="grow2"><label for="cpg">Fanpage</label><select id="cpg"><option value="">Tất cả Fanpage</option>${calPages.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select></div></div>${calFilterHtml()}</div>` : ''}
     <div id="cal"></div>`;
   const sel = document.getElementById('cpg');
   if (sel) { sel.value = calState.page; sel.onchange = () => { calState.page = sel.value; loadCalendar(); }; }
+  bindCalFilter();
   const nb = document.getElementById('new');
   if (nb) nb.onclick = () => {
     if (!calPages.length) return toast(me.role === 'owner' ? 'Vui lòng kết nối Fanpage trước' : 'Quý khách chưa được giao Fanpage nào');
