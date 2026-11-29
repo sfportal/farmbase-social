@@ -47,6 +47,7 @@ const ROUTES = [
   ['DELETE', '/api/content/:id', content.deleteContent],
   ['POST', '/api/content/:id/submit', content.submitContent],
   ['POST', '/api/content/:id/approve', content.approveContent],
+  ['POST', '/api/content/:id/time', content.updateContentTime],
   ['POST', '/api/content/:id/reject', content.rejectContent],
   ['POST', '/api/content/:id/cancel', content.cancelContent],
   ['POST', '/api/media', media.uploadMedia],

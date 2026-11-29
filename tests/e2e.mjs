@@ -1387,6 +1387,18 @@ for (const [label, viewport] of [['may-tinh', { width: 1366, height: 860 }], ['d
   await page.waitForTimeout(1200);
   const ys1 = await page.evaluate(() => window.scrollY);
   assert.ok(ys0 < 50 || Math.abs(ys1 - ys0) < 120, `${label} trợ lý: làm mới nhảy cuộn ${ys0} -> ${ys1}`);
+  // Sửa ngày giờ đăng ngay trên thẻ bài trợ lý AI
+  const dtIn = await page.$('[data-dtime]:visible');
+  if (dtIn) {
+    const pid = await dtIn.getAttribute('data-dtime');
+    const want = await page.evaluate(() => { const d = new Date(Date.now() + 2 * 86400000); d.setHours(9, 30, 0, 0); const p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T09:30`; });
+    await dtIn.fill(want);
+    await dtIn.dispatchEvent('change');
+    await page.waitForFunction(() => document.getElementById('toast').classList.contains('show'));
+    await page.waitForTimeout(800);
+    const got = await page.$eval(`[data-dtime="${pid}"]`, (e) => e.value);
+    assert.equal(got, want, `${label} trợ lý: giờ đăng không lưu (${got})`);
+  }
   await page.goto(`${BASE}/#/kho-media`);
   await page.waitForSelector('.mcard');
   const ovmk = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);

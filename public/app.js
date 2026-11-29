@@ -1089,6 +1089,8 @@ function cardThumb(c) {
 
 // Lịch tháng: mỗi ô ngày có ảnh nhỏ, giờ đăng, màu theo trạng thái; bấm để xem bài trong danh sách.
 const pad2 = (n) => String(n).padStart(2, '0');
+// Giây Unix sang giá trị ô datetime-local (giờ máy người dùng)
+const dtLocal = (sec) => { const d = new Date(sec * 1000); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
 const ymd = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 function itemThumb(c) {
   const m = c.media?.[0];
@@ -2040,7 +2042,7 @@ const ACTIONS = {
   login: 'Đăng nhập', logout: 'Đăng xuất', logout_all: 'Đăng xuất mọi thiết bị', login_failed: 'Đăng nhập sai',
   account_locked: 'Tạm khóa do nhập sai', password_changed: 'Đổi mật khẩu', password_reset: 'Cấp lại mật khẩu',
   user_created: 'Tạo tài khoản', user_updated: 'Sửa tài khoản', user_unlocked: 'Mở khóa tài khoản',
-  post_created: 'Soạn bài nháp', post_updated: 'Sửa bài', post_submitted: 'Gửi duyệt bài', post_rejected: 'Từ chối bài',
+  post_created: 'Soạn bài nháp', post_updated: 'Sửa bài', post_time_changed: 'Đổi giờ đăng', post_submitted: 'Gửi duyệt bài', post_rejected: 'Từ chối bài',
   post_published: 'Đăng bài lên Fanpage', post_scheduled: 'Hẹn giờ đăng bài', post_publish_failed: 'Đăng bài lỗi',
   post_cancelled: 'Hủy lịch đăng', post_rescheduled: 'Sửa bài hẹn giờ', page_style_updated: 'Thiết lập footer Fanpage', source_added: 'Thêm nguồn nội dung', competitor_added: 'Thêm đối thủ', competitor_updated: 'Sửa đối thủ', competitor_removed: 'Xóa đối thủ', competitor_item_added: 'Lưu quảng cáo, bài đối thủ', competitor_item_removed: 'Xóa mục đối thủ', competitors_fetched: 'Cập nhật dữ liệu đối thủ', competitor_report: 'AI tổng hợp đối thủ', video_keywords_updated: 'Sửa từ khóa video tham khảo', videos_fetched: 'Lấy video tham khảo', videos_searched: 'Tìm video YouTube', video_added: 'Lưu video tham khảo', source_removed: 'Bỏ nguồn nội dung', post_deleted: 'Xóa bài nháp',
   media_uploaded: 'Tải ảnh/video lên', media_updated: 'Sửa thông tin ảnh/video', media_deleted: 'Xóa ảnh/video khỏi kho', ai_models_updated: 'Đổi model Claude', prompt_accepted: 'Thêm prompt bổ sung', prompt_dismissed: 'Bỏ qua prompt đề xuất', rules_updated: 'Sửa quy định đăng bài', ai_written: 'AI viết bài', ai_media_prompt: 'AI tạo prompt hình ảnh, video',
@@ -2638,6 +2640,7 @@ async function viewAssistant() {
         ${(m.feedback || []).length ? `<div class="tf"><div class="muted small">Góp ý đã gửi</div>${m.feedback.map((f) => `<div class="small">• ${esc(f.text)}</div>`).join('')}</div>` : ''}
       </div></div>
       ${['draft', 'pending', 'rejected', 'failed'].includes(d.status) ? `<details class="pfb"><summary>Góp ý để AI viết lại</summary><textarea rows="2" data-rv="${d.id}" placeholder="Ví dụ: mở bài bằng câu hỏi, nhắc buổi tập huấn ngày 5/12, bớt biểu tượng"></textarea><button class="btn sm" data-rvgo="${d.id}">Viết lại</button></details>
+      ${a.can_run ? `<div class="row dtime"><label for="dt-${d.id}" class="small">Ngày giờ đăng</label><input type="datetime-local" id="dt-${d.id}" data-dtime="${d.id}" value="${d.scheduled_at ? dtLocal(d.scheduled_at) : ''}" min="${dtLocal(Date.now() / 1000 + 660)}" max="${dtLocal(Date.now() / 1000 + 30 * 86400)}"><span class="muted small" data-dtnote="${d.id}">${d.scheduled_at && d.scheduled_at < Date.now() / 1000 ? 'Giờ gợi ý đã qua, chọn giờ mới trước khi duyệt' : ''}</span></div>` : ''}
       <div class="row">${a.can_run ? `<button class="btn sm" data-appr="${d.id}">${m.option ? `Chọn phương án ${esc(m.option)}, hẹn đăng` : 'Duyệt, hẹn đăng'} ${d.scheduled_at ? fmtTime(d.scheduled_at) : ''}</button>` : ''}<button class="btn ghost sm" data-cedit="${d.id}">Sửa trong Lịch đăng</button>${a.can_run && d.status === 'pending' ? `<button class="btn ghost sm danger" data-rej="${d.id}">Từ chối</button>` : ''}</div>` : ''}
     </article>`;
   };
@@ -2738,6 +2741,18 @@ async function viewAssistant() {
     try { await api(`/api/assistant/revise/${b.dataset.rvgo}`, { method: 'POST', body: { feedback: fb } }); toast('Đã viết lại theo góp ý. Góp ý được lưu cho các bài sau.'); viewAssistant(); } catch (e) { toast(e.message); b.disabled = false; b.textContent = 'Viết lại'; }
   }));
   const byId = Object.fromEntries(a.drafts.map((d) => [d.id, d]));
+  v.querySelectorAll('[data-dtime]').forEach((inp) => (inp.onchange = async () => {
+    const d = byId[inp.dataset.dtime];
+    const ts = inp.value ? Math.floor(new Date(inp.value).getTime() / 1000) : 0;
+    if (!ts) return;
+    inp.disabled = true;
+    try {
+      const r = await api(`/api/content/${d.id}/time`, { method: 'POST', body: { scheduled_at: ts } });
+      d.scheduled_at = r.item.scheduled_at;
+      toast(`Đã đổi giờ đăng: ${fmtTime(d.scheduled_at)}`);
+      viewAssistant();
+    } catch (e) { toast(e.message); inp.value = d.scheduled_at ? dtLocal(d.scheduled_at) : ''; inp.disabled = false; }
+  }));
   v.querySelectorAll('[data-appr]').forEach((b) => (b.onclick = async () => {
     const d = byId[b.dataset.appr];
     const when = d.scheduled_at && d.scheduled_at > Date.now() / 1000 + 600 ? `hẹn đăng lúc ${fmtTime(d.scheduled_at)}` : 'đăng ngay';

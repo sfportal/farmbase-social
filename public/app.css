@@ -528,3 +528,7 @@ table.cards td { overflow-wrap: anywhere; }
 .calmore[open] > summary { margin-bottom: 10px; }
 @media (min-width: 900px) { .calmore > summary { display: none; } }
 @media (max-width: 599px) { .calfil { grid-template-columns: 1fr 1fr; } .calfil .grow2 { grid-column: span 2; } .calfil .cfreset { grid-column: span 2; } .calfil .cfreset .btn { width: 100%; } }
+
+/* Đổi ngày giờ đăng ngay trên thẻ bài trợ lý AI */
+.row.dtime { align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.row.dtime input { width: auto; min-width: 220px; }
