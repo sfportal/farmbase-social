@@ -18,8 +18,10 @@ import * as topics from './routes/topics.js';
 import * as assistant from './routes/assistant.js';
 import * as competitors from './routes/competitors.js';
 import * as videos from './routes/videos.js';
+import * as cowork from './routes/cowork.js';
 
 // [method, mẫu đường dẫn, hàm, tùy chọn]
+// machine: Cowork (Claude Desktop) gọi bằng mã kết nối Bearer, không cookie nên không cần kiểm tra cùng nguồn; mã kết nối chỉ mở được các API này ·
 // public: không cần đăng nhập · external: yêu cầu từ máy chủ khác (Facebook), bỏ kiểm tra cùng nguồn vì đã kiểm tra chữ ký · allowMustChange: dùng được khi chưa đổi mật khẩu lần đầu · nav: điều hướng trình duyệt (lỗi thì chuyển trang)
 const ROUTES = [
   ['GET', '/api/health', () => json({ ok: true, service: 'farmbase-social' }), { public: true }],
@@ -89,6 +91,20 @@ const ROUTES = [
   ['PATCH', '/api/knowledge/:id', topics.updateKnowledge],
   ['DELETE', '/api/knowledge/:id', topics.deleteKnowledge],
   ['GET', '/api/assistant', assistant.assistantState],
+  ['GET', '/api/assistant/history', assistant.assistantHistory],
+  ['GET', '/api/cowork/jobs', cowork.coworkJobs, { machine: true }],
+  ['GET', '/api/cowork/jobs/:id', cowork.coworkJob, { machine: true }],
+  ['POST', '/api/cowork/jobs/:id/claim', cowork.coworkClaim, { machine: true }],
+  ['POST', '/api/cowork/jobs/:id/files', cowork.coworkUpload, { machine: true }],
+  ['POST', '/api/cowork/jobs/:id/submit', cowork.coworkSubmit, { machine: true }],
+  ['POST', '/api/cowork/jobs/:id/release', cowork.coworkRelease, { machine: true }],
+  ['GET', '/api/cowork-keys', cowork.listKeys],
+  ['POST', '/api/cowork-keys', cowork.createKey],
+  ['POST', '/api/cowork-keys/:id/revoke', cowork.revokeKey],
+  ['POST', '/api/design/request', cowork.requestDesign],
+  ['POST', '/api/design/:id/feedback', cowork.designFeedback],
+  ['POST', '/api/design/:id/use', cowork.designUse],
+  ['POST', '/api/design/:id/cancel', cowork.designCancel],
   ['PUT', '/api/assistant/settings', assistant.saveAssistantSettings],
   ['PUT', '/api/assistant/models', assistant.saveModels],
   ['POST', '/api/assistant/prompts/suggest', assistant.suggestPromptsNow],
@@ -155,6 +171,7 @@ async function handleApi(request, env) {
   if (!found) throw new HttpError(404, 'Không tìm thấy', 'not_found');
   const { handler, opts, params } = found;
 
+  if (opts.machine) return handler(request, env, await cowork.machineUser(env, request), ...params);
   if (request.method !== 'GET' && !opts.external && !sameOrigin(request)) {
     throw new HttpError(403, 'Yêu cầu không hợp lệ', 'bad_origin');
   }

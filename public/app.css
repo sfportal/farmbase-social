@@ -504,3 +504,10 @@ table.cards td { overflow-wrap: anywhere; }
 .filters.audf { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
 .filters.audf > div:first-child { grid-column: auto; }
 .filters.audf .row { flex-wrap: wrap; gap: 6px; }
+
+/* Cowork thiết kế hình trong thẻ bài trợ lý */
+.dsg .dsgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; margin: 6px 0; }
+.dsg .dsfile { display: flex; flex-direction: column; gap: 4px; border: 1px solid var(--line); border-radius: 10px; padding: 6px; cursor: pointer; }
+.dsg .dsfile.on { border-color: var(--leaf); box-shadow: 0 0 0 2px color-mix(in srgb, var(--leaf) 35%, transparent); }
+.dsg .dsfile img, .dsg .dsfile video { width: 100%; aspect-ratio: 4 / 5; object-fit: cover; border-radius: 6px; background: var(--line); }
+#cwkey { display: block; word-break: break-all; margin: 6px 0; }
