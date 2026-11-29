@@ -2430,7 +2430,7 @@ function designHtml(d, a) {
   const files = rounds.map((r) => `<div class="muted small">Vòng ${r}</div><div class="dsgrid">${j.files.filter((f) => f.round === r).map((f) => {
     const on = attached.includes(f.media_id);
     return `<label class="dsfile${on ? ' on' : ''}">${f.kind === 'video' ? `<video src="${esc(f.url)}" muted controls preload="metadata"></video>` : `<a href="${esc(f.url)}" target="_blank" rel="noopener"><img src="${esc(f.url)}" alt="Phương án ${esc(f.label)}" loading="lazy"></a>`}
-      <span class="small">${open ? `<input type="checkbox" data-dpick="${j.id}" value="${f.id}" ${on ? 'checked' : ''}> ` : ''}Phương án ${esc(f.label)}${on ? ' · <b>đang gắn vào bài</b>' : ''}</span>${f.note ? `<span class="muted small">${esc(f.note)}</span>` : ''}</label>`;
+      <span class="small">${open ? `<input type="checkbox" data-dpick="${j.id}" value="${f.id}" ${on ? 'checked' : ''}> ` : ''}Phương án ${esc(f.label)}${on ? ' · <b>đang gắn vào bài</b>' : ''}</span>${f.note ? `<span class="muted small" title="${esc(f.note)}">${esc(f.note)}</span>` : ''}</label>`;
   }).join('')}</div>`).join('');
   const req = j.round > 1 && j.request_type !== 'new' ? `<div class="small">Yêu cầu vòng ${j.round}: ${j.request_type === 'more' ? `thêm ${j.want} phương án` : 'sửa'}${j.request_note ? `, "${esc(j.request_note)}"` : ''}</div>` : '';
   return `<div class="tf dsg"><div class="row between"><span class="muted small">Cowork thiết kế · ${esc(j.code)}</span><span class="badge ${cls}">${esc(j.status_label)}</span></div>${req}
@@ -2504,7 +2504,12 @@ function bindCoworkKeys(v, reload) {
 }
 
 async function viewAssistant() {
-  layout('tro-ly', 'Trợ lý AI', 'Mỗi sáng 7h00: đọc tin, lập kế hoạch tuần, soạn bài cho ngày mai; Cowork thiết kế hình lúc 07h30 và 15h00 cho Trang đã bật', '<div class="muted">Đang tải…</div>');
+  // Sau mỗi thao tác (duyệt, góp ý, gắn hình...) trang tự làm mới tại chỗ: giữ vị trí cuộn và các mục đang mở.
+  const v0 = document.getElementById('view');
+  const keep = v0 && v0.dataset.view === 'tro-ly' && v0.dataset.page === String(topicState.page || '')
+    ? { y: window.scrollY, open: [...v0.querySelectorAll('details[id][open]')].map((d) => d.id) }
+    : null;
+  if (!keep) layout('tro-ly', 'Trợ lý AI', 'Mỗi sáng 7h00: đọc tin, lập kế hoạch tuần, soạn bài cho ngày mai; Cowork thiết kế hình lúc 07h30 và 15h00 cho Trang đã bật', '<div class="muted">Đang tải…</div>');
   const pick = await topicPagePick();
   document.querySelector('.top .row').innerHTML = pick.sel;
   pick.bind();
@@ -2552,19 +2557,30 @@ async function viewAssistant() {
     </article>`;
   };
   // Gom các phương án của cùng một chỗ đăng vào một khung để Quý khách so sánh và chọn 1.
-  const groups = [];
-  const gIdx = {};
-  for (const d of a.drafts) {
-    const k = d.ai_meta.slot;
-    if (k && gIdx[k] !== undefined) groups[gIdx[k]].push(d);
-    else { if (k) gIdx[k] = groups.length; groups.push([d]); }
-  }
-  const draftsHtml = groups.length ? groups.map((g) => {
+  const groupDrafts = (list) => {
+    const groups = [];
+    const gIdx = {};
+    for (const d of list) {
+      const k = d.ai_meta.slot;
+      if (k && gIdx[k] !== undefined) groups[gIdx[k]].push(d);
+      else { if (k) gIdx[k] = groups.length; groups.push([d]); }
+    }
+    return groups;
+  };
+  const groupHtml = (g) => {
     if (g.length < 2) return draftCard(g[0]);
     g.sort((x, y) => String(x.ai_meta.option).localeCompare(String(y.ai_meta.option)));
     const open = g.filter((d) => ['pending', 'draft'].includes(d.status)).length;
     return `<section class="optgrp"><div class="optgrp-h">${icon('ai')}<b>${g.length} phương án cho bài ${g[0].scheduled_at ? fmtTime(g[0].scheduled_at) : ''}</b><span class="muted small">${open > 1 ? 'Chọn 1 phương án để duyệt, phương án còn lại tự chuyển sang Từ chối.' : 'Đã chọn xong.'}</span></div>${g.map(draftCard).join('')}</section>`;
-  }).join('') : '<div class="card muted">Không có bài trợ lý nào đang chờ duyệt. Bài đã duyệt, đã đăng, từ chối xem ở "Danh sách bài AI đã soạn" bên dưới.</div>';
+  };
+  // Bài mới: giờ đăng gợi ý từ đầu hôm nay (giờ Việt Nam) trở đi. Bài cũ hơn gom vào danh sách thu gọn.
+  const dayStart = Math.floor((Date.now() / 1000 + 7 * 3600) / 86400) * 86400 - 7 * 3600;
+  const isFresh = (d) => (d.scheduled_at || d.created_at || 0) >= dayStart;
+  const freshGroups = groupDrafts(a.drafts.filter(isFresh));
+  const oldGroups = groupDrafts(a.drafts.filter((d) => !isFresh(d)));
+  const oldCount = oldGroups.reduce((n, g) => n + g.length, 0);
+  const draftsHtml = (freshGroups.length ? freshGroups.map(groupHtml).join('') : '<div class="card muted">Không có bài trợ lý mới đang chờ duyệt. Bài đã duyệt, đã đăng, từ chối xem ở "Danh sách bài AI đã soạn" bên dưới.</div>')
+    + (oldCount ? `<details class="card" id="aoldbox"><summary><b>Bài AI cũ chưa duyệt (${oldCount})</b> <span class="muted small">đã qua ngày đăng gợi ý; bấm để xem, sửa giờ hoặc từ chối</span></summary>${oldGroups.map(groupHtml).join('')}</details>` : '');
   const keysHtml = a.can_settings ? await coworkKeysHtml() : '';
   v.innerHTML = `${topicsHint}
     <div class="grid ascfg"><div class="card"><h2>Chạy tự động</h2>
@@ -2592,6 +2608,12 @@ async function viewAssistant() {
   bindPrompts(v, lib);
   bindDesign(v, viewAssistant);
   bindCoworkKeys(v, viewAssistant);
+  v.dataset.view = 'tro-ly';
+  v.dataset.page = String(topicState.page || '');
+  if (keep) {
+    for (const id of keep.open) { const d = document.getElementById(id); if (d && !d.open) d.open = true; }
+    requestAnimationFrame(() => window.scrollTo(0, keep.y));
+  }
   v.querySelector('#ahistbox')?.addEventListener('toggle', (e) => { if (e.target.open && !e.target.dataset.loaded) { e.target.dataset.loaded = '1'; loadAssistantHistory(v, a.page.id); } });
   const copy = async (txt) => { try { await navigator.clipboard.writeText(txt); toast('Đã sao chép prompt'); } catch { toast('Không sao chép được, vui lòng chép tay'); } };
   v.querySelectorAll('[data-cp]').forEach((b) => (b.onclick = () => copy(a.drafts.find((x) => String(x.id) === b.dataset.cp)?.ai_meta.media_prompt || '')));

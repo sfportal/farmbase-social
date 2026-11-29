@@ -510,4 +510,10 @@ table.cards td { overflow-wrap: anywhere; }
 .dsg .dsfile { display: flex; flex-direction: column; gap: 4px; border: 1px solid var(--line); border-radius: 10px; padding: 6px; cursor: pointer; }
 .dsg .dsfile.on { border-color: var(--leaf); box-shadow: 0 0 0 2px color-mix(in srgb, var(--leaf) 35%, transparent); }
 .dsg .dsfile img, .dsg .dsfile video { width: 100%; aspect-ratio: 4 / 5; object-fit: cover; border-radius: 6px; background: var(--line); }
+.dsg .dsfile { min-width: 0; }
+.dsg .dsfile > span { display: block; font-size: 13px; line-height: 1.4; min-width: 0; overflow-wrap: anywhere; }
+.dsg .dsfile input[type=checkbox] { width: 18px; height: 18px; min-height: 0; margin: 0 6px 0 0; padding: 0; vertical-align: -3px; }
+#aoldbox > summary { cursor: pointer; }
+#aoldbox[open] > summary { margin-bottom: 10px; }
+.dsg .dsfile .muted.small { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; word-break: break-word; font-size: 12px; }
 #cwkey { display: block; word-break: break-all; margin: 6px 0; }
