@@ -517,3 +517,14 @@ table.cards td { overflow-wrap: anywhere; }
 #aoldbox[open] > summary { margin-bottom: 10px; }
 .dsg .dsfile .muted.small { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; word-break: break-word; font-size: 12px; }
 #cwkey { display: block; word-break: break-all; margin: 6px 0; }
+/* Bộ lọc, sắp xếp trang Lịch đăng */
+.calfilters { margin-bottom: 16px; display: grid; gap: 12px; }
+.calfil { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)) auto; gap: 12px; align-items: end; }
+.calfil .grow2 { grid-column: span 2; }
+.calfil label { display: block; font-size: 13px; margin-bottom: 4px; }
+.calfil .cfreset .btn { min-height: 44px; }
+@media (max-width: 1199px) { .calfil { grid-template-columns: repeat(3, minmax(0, 1fr)); } .calfil .grow2 { grid-column: span 3; } }
+.calmore > summary { cursor: pointer; font-weight: 600; font-size: 14px; color: var(--leaf); }
+.calmore[open] > summary { margin-bottom: 10px; }
+@media (min-width: 900px) { .calmore > summary { display: none; } }
+@media (max-width: 599px) { .calfil { grid-template-columns: 1fr 1fr; } .calfil .grow2 { grid-column: span 2; } .calfil .cfreset { grid-column: span 2; } .calfil .cfreset .btn { width: 100%; } }

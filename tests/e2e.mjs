@@ -1247,6 +1247,27 @@ for (const [label, viewport] of [['may-tinh', { width: 1366, height: 860 }], ['d
   await page.goto(`${BASE}/#/lich-dang`);
   await page.waitForSelector('#new');
   await page.waitForSelector('.chip');
+  // Bộ lọc, sắp xếp Lịch đăng: tìm chữ, sắp xếp, bỏ lọc; không tràn ngang
+  const nAll = await page.locator('#cal .post').count();
+  assert.ok(nAll >= 2, 'lịch đăng có bài');
+  if (label === 'dien-thoai') assert.equal(await page.evaluate(() => document.querySelector('.calmore').open), false, 'điện thoại: bộ lọc thu gọn');
+  await page.evaluate(() => { document.querySelector('.calmore').open = true; });
+  await page.fill('#cfq', 'khongcobainaokhop-xyz');
+  await page.waitForFunction(() => document.querySelector('#cal').textContent.includes('Không có bài nào khớp bộ lọc'));
+  await page.click('#cfreset');
+  await page.waitForFunction((n) => document.querySelectorAll('#cal .post').length === n, nAll);
+  await page.selectOption('#cfsort', 'date_asc');
+  const days = await page.locator('#cal h3.day').allTextContents();
+  await page.selectOption('#cfsort', 'date_desc');
+  const days2 = await page.locator('#cal h3.day').allTextContents();
+  assert.deepEqual(days, [...days2].reverse(), 'sắp xếp ngày đăng đảo chiều');
+  await page.selectOption('#cfmedia', 'has');
+  await page.waitForTimeout(200);
+  assert.ok((await page.locator('#cal .post').count()) <= nAll, 'lọc có hình');
+  const ovf = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  assert.ok(ovf <= 1, `${label} lịch đăng bộ lọc: tràn ngang ${ovf}px`);
+  await page.screenshot({ path: `test-output/${label}-lich-dang-bo-loc.png` });
+  await page.click('#cfreset');
   await page.click('[data-view="month"]');
   await page.waitForSelector('.mgrid .mi2');
   const ovm = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
