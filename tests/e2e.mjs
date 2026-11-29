@@ -1360,6 +1360,12 @@ for (const [label, viewport] of [['may-tinh', { width: 1366, height: 860 }], ['d
   const ova = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   assert.ok(ova <= 1, `${label} trợ lý: tràn ngang ${ova}px`);
   await page.screenshot({ path: `test-output/${label}-tro-ly-111.png`, fullPage: true });
+  // Làm mới trang Trợ lý AI tại chỗ (như sau mỗi thao tác) phải giữ vị trí cuộn, không nhảy lên đầu
+  const ys0 = await page.evaluate(() => { window.scrollTo(0, document.documentElement.scrollHeight); return window.scrollY; });
+  await page.evaluate(() => window.dispatchEvent(new HashChangeEvent('hashchange')));
+  await page.waitForTimeout(1200);
+  const ys1 = await page.evaluate(() => window.scrollY);
+  assert.ok(ys0 < 50 || Math.abs(ys1 - ys0) < 120, `${label} trợ lý: làm mới nhảy cuộn ${ys0} -> ${ys1}`);
   await page.goto(`${BASE}/#/kho-media`);
   await page.waitForSelector('.mcard');
   const ovmk = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
