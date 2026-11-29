@@ -771,7 +771,10 @@ step('lịch đăng: gửi duyệt, từ chối, duyệt đăng ảnh, chọn Tr
   r = await viewer.req('/api/prompt/from-media', { method: 'POST', body: { kind: 'image', images: [PX] } });
   assert.equal(r.status, 200, JSON.stringify(r.data));
   assert.ok(r.data.prompt_vi && r.data.prompt_en && r.data.storyboard === '' && r.data.frames === 1, 'ảnh có prompt Việt, Anh, không storyboard');
+  assert.equal(r.data.free, true, 'mặc định dùng AI miễn phí');
   assert.ok(r.data.similar.length && r.data.similar.every((x) => LIB[x.id]?.k === 'image' || /^bs-/.test(x.id)), 'gợi ý mẫu ảnh gần nhất');
+  r = await viewer.req('/api/prompt/from-media');
+  assert.equal(r.status, 200); assert.equal(r.data.claude, false, 'chưa cài khóa Claude thì không cho chọn Claude');
   r = await viewer.req('/api/prompt/from-media', { method: 'POST', body: { kind: 'video', images: Array(12).fill(PX), duration: 9 } });
   assert.equal(r.status, 200); assert.equal(r.data.frames, 8, 'tối đa 8 khung hình'); assert.ok(r.data.storyboard, 'video có storyboard');
   r = await viewer.req('/api/prompt/extra', { method: 'POST', body: { name: 'Thử', kind: 'image', text: 'x'.repeat(50) } });

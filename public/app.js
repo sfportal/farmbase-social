@@ -2780,7 +2780,7 @@ const topicOptions = (subs, sel) => `<option value="">Chưa gắn chủ đề</o
 
 // ---------- Ảnh, video thành prompt (image to prompt, video to prompt) ----------
 // Trình duyệt thu nhỏ ảnh, cắt khung hình video bằng canvas rồi gửi ảnh JPEG nhỏ cho AI đọc hình.
-const m2pState = { kind: 'image', frames: 6, imgs: [], duration: 0, name: '', res: null };
+const m2pState = { kind: 'image', frames: 6, imgs: [], duration: 0, name: '', res: null, engine: 'free', info: null };
 function canvasJpeg(src, w0, h0, maxSide, q = 0.82) {
   const k = Math.min(1, maxSide / Math.max(w0, h0));
   const c = document.createElement('canvas');
@@ -2814,7 +2814,7 @@ async function m2pRead(url, kind) {
 function m2pResultHtml(r) {
   const can = me.role === 'owner' || me.role === 'manager';
   const box = (k, label, val, rows = 6) => val ? `<div class="m2pf"><div class="row between"><label for="m2p-${k}">${label}</label><button class="btn ghost sm" data-m2pcopy="${k}">Sao chép</button></div><textarea id="m2p-${k}" rows="${rows}">${esc(val)}</textarea></div>` : '';
-  return `<div class="card m2pres"><div class="row between"><h2 style="margin:0">${esc(r.title)}</h2><span class="muted small">${esc(r.provider || '')} · ${r.kind === 'video' ? `${r.frames} khung hình` : 'ảnh'}</span></div>
+  return `<div class="card m2pres"><div class="row between"><h2 style="margin:0">${esc(r.title)}</h2><span class="muted small">${esc(r.provider || '')}${r.free ? ' · không tốn phí' : ''} · ${r.kind === 'video' ? `${r.frames} khung hình` : 'ảnh'}</span></div>
     ${r.summary ? `<p>${esc(r.summary)}</p>` : ''}
     ${r.issues?.length ? `<div class="alert warn">Cần xem lại: ${r.issues.map(esc).join('; ')}</div>` : ''}
     <div class="m2pmeta">${r.aspect ? `<span class="tag">Khổ ${esc(r.aspect)}</span>` : ''}${r.style ? `<span class="tag">${esc(r.style)}</span>` : ''}${(r.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join('')}</div>
@@ -2830,6 +2830,8 @@ async function viewMediaPrompt(q) {
   layout('anh-thanh-prompt', 'Ảnh, video thành prompt', 'Tải ảnh hoặc video mẫu lên, AI đọc hình và viết prompt để tạo lại nội dung tương tự', '');
   const v = document.getElementById('view');
   if (q?.get('kind') === 'video' || q?.get('kind') === 'image') m2pState.kind = q.get('kind');
+  if (!m2pState.info) { try { m2pState.info = await api('/api/prompt/from-media', { quiet: true }); } catch { m2pState.info = { free: true, claude: false }; } }
+  if (!m2pState.info.claude) m2pState.engine = 'free';
   const draw = () => {
     const k = m2pState.kind;
     v.innerHTML = `<div class="card m2p"><div class="seg" role="tablist"><button class="${k === 'image' ? 'on' : ''}" data-m2pkind="image">Ảnh thành prompt</button><button class="${k === 'video' ? 'on' : ''}" data-m2pkind="video">Video thành prompt</button></div>
@@ -2838,11 +2840,12 @@ async function viewMediaPrompt(q) {
       <div id="m2pprev" class="m2pprev">${m2pState.imgs.map((x) => `<img src="${x}" alt="">`).join('')}</div>
       ${m2pState.name ? `<div class="muted small">${esc(m2pState.name)}${m2pState.duration ? ` · ${m2pState.duration} giây` : ''}</div>` : ''}
       <div class="grid g3">${k === 'video' ? `<div><label for="m2pn">Số khung hình đọc</label><select id="m2pn">${[4, 6, 8].map((n) => `<option ${n === m2pState.frames ? 'selected' : ''}>${n}</option>`).join('')}</select></div>` : ''}
+        <div><label for="m2peng">AI đọc hình</label><select id="m2peng"><option value="free">Miễn phí (Llama 4 Scout, Cloudflare)</option>${m2pState.info?.claude ? `<option value="claude" ${m2pState.engine === 'claude' ? 'selected' : ''}>Claude Haiku (tốn ít phí, chính xác hơn)</option>` : ''}</select></div>
         <div style="grid-column:span 2"><label for="m2pnote">Yêu cầu thêm (không bắt buộc)</label><input id="m2pnote" maxlength="500" placeholder="Ví dụ: đổi bối cảnh sang vườn cà phê, giữ bố cục và ánh sáng"></div></div>
       <div class="row"><button class="btn" id="m2pgo" ${m2pState.imgs.length ? '' : 'disabled'}>Tạo prompt</button><span class="muted small" id="m2pmsg"></span></div></div>
       <div id="m2pout">${m2pState.res && m2pState.res.kind === k ? m2pResultHtml(m2pState.res) : ''}</div>
       <details class="card m2pabout"><summary>Giải pháp và mã nguồn mở tham khảo</summary>
-        <ul class="small"><li>Đọc hình: Claude (khi có khóa Anthropic), không có thì Llama 4 Scout, mô hình mở chạy trên Workers AI của Cloudflare.</li>
+        <ul class="small"><li>Đọc hình: mặc định dùng Llama 4 Scout, mô hình mở chạy trên Workers AI của Cloudflare, miễn phí trong hạn mức hằng ngày. Chỉ dùng Claude (tốn phí) khi Quý khách chọn.</li>
         <li>Video thành prompt: cắt 4–8 khung hình đều theo thời gian rồi cho AI đọc theo thứ tự, cách làm của Qwen2.5-VL và LLaVA-Video.</li>
         <li>Ảnh thành prompt: mô tả theo chủ thể, bối cảnh, bố cục, ống kính, ánh sáng, phong cách, như CLIP Interrogator, Florence-2, JoyCaption.</li>
         <li>Muốn chạy hoàn toàn trên máy riêng: có thể cài JoyCaption hoặc Qwen2.5-VL qua Ollama, ComfyUI; hệ thống hiện chưa cần.</li></ul></details>`;
@@ -2861,12 +2864,14 @@ async function viewMediaPrompt(q) {
     drop.ondragleave = () => drop.classList.remove('over');
     drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('over'); onFile(e.dataTransfer.files[0]); };
     document.onpaste = (e) => { if (location.hash.indexOf('#/anh-thanh-prompt') !== 0) { document.onpaste = null; return; } const f = [...(e.clipboardData?.files || [])][0]; if (f) onFile(f); };
+    const eSel = document.getElementById('m2peng');
+    eSel.onchange = () => { m2pState.engine = eSel.value; };
     const nSel = document.getElementById('m2pn');
     if (nSel) nSel.onchange = () => { m2pState.frames = Number(nSel.value) || 6; };
     document.getElementById('m2pgo').onclick = async (e) => {
       const b = e.currentTarget; b.disabled = true; msg('AI đang đọc hình và viết prompt…');
       try {
-        m2pState.res = await api('/api/prompt/from-media', { method: 'POST', body: { kind: m2pState.kind, images: m2pState.imgs, duration: m2pState.duration, note: document.getElementById('m2pnote').value } });
+        m2pState.res = await api('/api/prompt/from-media', { method: 'POST', body: { kind: m2pState.kind, images: m2pState.imgs, duration: m2pState.duration, note: document.getElementById('m2pnote').value, engine: m2pState.engine } });
         document.getElementById('m2pout').innerHTML = m2pResultHtml(m2pState.res); bindOut(); msg('');
         document.getElementById('m2pout').scrollIntoView({ behavior: 'smooth', block: 'start' });
       } catch (er) { toast(er.message); msg(''); }
