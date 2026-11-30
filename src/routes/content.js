@@ -61,7 +61,7 @@ function shape(row, t) {
 const parseIds = (s) => { try { const a = JSON.parse(s || '[]'); return Array.isArray(a) ? a : []; } catch { return []; } };
 
 // Gắn danh sách ảnh, video vào mỗi bài (một truy vấn cho cả danh sách).
-async function attachMedia(env, rows) {
+export async function attachMedia(env, rows) {
   const all = [...new Set(rows.flatMap((r) => parseIds(r.media_ids)))];
   if (!all.length) return rows;
   const byId = Object.fromEntries((await loadMediaList(env, all)).map((m) => [m.id, shapeMedia(m)]));

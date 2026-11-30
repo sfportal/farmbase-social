@@ -14,6 +14,7 @@ import { fetchText, parseFeed, parseWp, parseNews } from './sources.js';
 import { pageEngagement, cachedEngagement } from './engagement.js';
 import { PROMPT_LIB } from '../lib/prompt-lib.js';
 import { jobsForContents } from './cowork.js';
+import { attachMedia } from './content.js';
 
 const VN = 7 * 3600;
 const DAY = 86400;
@@ -740,8 +741,9 @@ export async function assistantState(request, env, user) {
   const wsNext = weekStart(tomorrow);
   const [plan, planNext, drafts] = await Promise.all([
     loadPlan(env, pid, wsNow), wsNext !== wsNow ? loadPlan(env, pid, wsNext) : null,
-    env.DB.prepare(`SELECT c.id, c.message, c.status, c.scheduled_at, c.topic_id, c.ai_meta, c.created_at, c.reject_reason, c.media_ids FROM social_content c WHERE c.page_id = ? AND c.ai_meta IS NOT NULL AND json_extract(c.ai_meta, '$.manual') IS NULL AND c.status IN (${OPEN_SQL}) ORDER BY COALESCE(c.scheduled_at, c.created_at) DESC LIMIT 40`).bind(pid).all(),
+    env.DB.prepare(`SELECT c.id, c.message, c.link, c.image_url, c.status, c.scheduled_at, c.topic_id, c.ai_meta, c.created_at, c.reject_reason, c.media_ids FROM social_content c WHERE c.page_id = ? AND c.ai_meta IS NOT NULL AND json_extract(c.ai_meta, '$.manual') IS NULL AND c.status IN (${OPEN_SQL}) ORDER BY COALESCE(c.scheduled_at, c.created_at) DESC LIMIT 40`).bind(pid).all(),
   ]);
+  await attachMedia(env, drafts.results);
   const design = await jobsForContents(env, request, drafts.results.map((d) => d.id));
   const month = new Date((t + VN) * 1000).toISOString().slice(0, 7);
   const usage = usageCost(await getSetting(env, `ai_usage:${month}`, {}));
@@ -757,7 +759,7 @@ export async function assistantState(request, env, user) {
     page, pages: pages.map((p) => ({ ...p, cfg: pageCfg(settings, p.id, p.subs > 0) })),
     cfg: pageCfg(settings, pid, page.subs > 0), today, tomorrow,
     plans: [plan, planNext].filter(Boolean),
-    drafts: drafts.results.map((d) => ({ ...d, ai_meta: parseJson(d.ai_meta) || {}, design: design[d.id] || null })),
+    drafts: drafts.results.map(({ _media, ...d }) => ({ ...d, media: _media || [], ai_meta: parseJson(d.ai_meta) || {}, design: design[d.id] || null })),
     last_run: settings.last_run || null, last_log: settings.last_log || [],
     usage: { month, ...usage, days }, provider: PROVIDER_LABELS[aiProvider(env)] || null,
     models: aiProvider(env) === 'claude' ? await claudeModels(env) : null,
