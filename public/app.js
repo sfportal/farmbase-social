@@ -2470,33 +2470,48 @@ const AI_TASKS = {
   vision: 'Ảnh, video thành prompt', cmp_item: 'Phân tích tin đối thủ', cmp_report: 'Báo cáo tổng hợp đối thủ',
 };
 const usdTxt = (n) => (n ? `${n.toLocaleString('vi-VN', { maximumFractionDigits: n < 0.01 ? 4 : 3 })} USD` : '0 USD');
-function usageTables(usage, choices, period) {
+// Tác vụ dùng model viết bài (Sonnet) hay model nhanh (Haiku): để ước tính chi phí mỗi lần khi chưa có số liệu theo tác vụ.
+const TASK_TIER = { draft: 'write', share: 'write', plan: 'write', revise: 'write', media: 'write', write: 'write', cmp_report: 'write', check: 'fast', suggest: 'fast', prompts: 'fast', summary: 'fast', vision: 'fast', cmp_item: 'fast' };
+function usageTables(usage, choices, period, models) {
   const days = usage.days || [];
-  if (!days.length) return '<div class="muted small">Chưa có số liệu theo ngày. Hệ thống ghi chi phí theo ngày và theo tác vụ từ lần gọi AI tiếp theo.</div>';
-  const today = days[0].date === new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10) ? days[0] : null;
-  const month = usage.month;
-  const inMonth = days.filter((d) => d.date.startsWith(month));
+  const r4 = (n) => Math.round(n * 1e4) / 1e4;
+  const vnToday = new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10);
+  const today = days[0]?.date === vnToday ? days[0] : null;
+  const inMonth = days.filter((d) => d.date.startsWith(usage.month));
+  const dayOfMonth = usage.month === vnToday.slice(0, 7) ? Number(vnToday.slice(8)) : 30;
+  const avg = inMonth.length >= 3 ? inMonth.reduce((x, d) => x + d.usd, 0) / inMonth.length : (usage.usd || 0) / dayOfMonth;
+  const rows = usage.rows || [];
+  const perCall = Object.fromEntries(rows.map((r) => [r.model, r.calls ? r.usd / r.calls : 0]));
+  const modelRows = rows.length ? `<div class="tablewrap"><table class="small"><thead><tr><th>Model (tháng này)</th><th>Lượt</th><th>Token vào / ra</th><th>Chi phí</th><th>TB mỗi lượt</th></tr></thead><tbody>
+      ${rows.map((r) => `<tr><td>${esc(MODEL_NAME(r.model, choices))}</td><td>${fmtNum(r.calls)}</td><td>${fmtNum(r.in + r.cache)} / ${fmtNum(r.out)}</td><td>${usdTxt(r.usd)}</td><td>${usdTxt(r4(perCall[r.model]))}</td></tr>`).join('')}
+    </tbody></table></div>` : '';
+  // Theo tác vụ: số liệu thật từ các ngày đã ghi; chưa có thì ước tính mỗi lần theo trung bình tháng của model mà tác vụ dùng.
   const pick = period === 'today' ? (today ? [today] : []) : period === '7' ? days.slice(0, 7) : inMonth;
   const agg = {};
   for (const d of pick) for (const [k, t] of Object.entries(d.tasks)) {
-    const a = agg[k] || (agg[k] = { n: 0, usd: 0, free: 0, m: '' });
-    a.n += t.n || 0; a.usd += t.usd || 0; a.free += t.free || 0; if (t.m) a.m = t.m;
+    const x = agg[k] || (agg[k] = { n: 0, usd: 0, free: 0, m: '' });
+    x.n += t.n || 0; x.usd += t.usd || 0; x.free += t.free || 0; if (t.m) x.m = t.m;
   }
-  const rows = Object.entries(agg).sort((a, b) => b[1].usd - a[1].usd || b[1].n - a[1].n);
-  const avg = inMonth.length ? inMonth.reduce((x, d) => x + d.usd, 0) / inMonth.length : 0;
-  const model = (a) => (a.m ? MODEL_NAME(a.m, choices) : '') + (a.free ? `${a.m ? ', ' : ''}Workers AI miễn phí ${a.free} lượt` : '');
-  return `<div class="ucost">
-    <div class="ustat"><div><span class="muted small">Hôm nay</span><b>${usdTxt(today?.usd || 0)}</b><span class="muted small">${today?.calls || 0} lượt gọi</span></div>
-      <div><span class="muted small">Trung bình mỗi ngày</span><b>${usdTxt(Math.round(avg * 1e4) / 1e4)}</b><span class="muted small">${inMonth.length} ngày có số liệu</span></div></div>
-    <div class="row"><b class="grow small">Theo tác vụ</b><select id="uper" class="sm" aria-label="Khoảng thời gian">
+  const trows = Object.entries(agg).sort((p, q) => q[1].usd - p[1].usd || q[1].n - p[1].n);
+  const mdl = (x) => (x.m ? MODEL_NAME(x.m, choices) : '') + (x.free ? `${x.m ? ', ' : ''}Workers AI miễn phí ${x.free} lượt` : '');
+  const taskReal = `<div class="row"><b class="grow small">Theo tác vụ (số liệu thật)</b><select id="uper" class="sm" aria-label="Khoảng thời gian">
       <option value="today" ${period === 'today' ? 'selected' : ''}>Hôm nay</option><option value="7" ${period === '7' ? 'selected' : ''}>7 ngày gần nhất</option><option value="month" ${period === 'month' ? 'selected' : ''}>Tháng này</option></select></div>
-    ${rows.length ? `<div class="tablewrap"><table class="small"><thead><tr><th>Tác vụ</th><th>Lượt</th><th>Chi phí</th><th>TB mỗi lượt</th></tr></thead><tbody>
-      ${rows.map(([k, a]) => `<tr><td>${esc(AI_TASKS[k] || k)}<div class="muted">${esc(model(a))}</div></td><td>${a.n}</td><td>${a.usd ? usdTxt(Math.round(a.usd * 1e4) / 1e4) : 'Miễn phí'}</td><td>${a.usd ? usdTxt(Math.round((a.usd / Math.max(1, a.n - a.free)) * 1e4) / 1e4) : '–'}</td></tr>`).join('')}
-    </tbody></table></div>` : '<div class="muted small">Chưa có lượt gọi AI trong khoảng này.</div>'}
-    <details><summary class="small">Chi phí từng ngày</summary><div class="tablewrap"><table class="small"><thead><tr><th>Ngày</th><th>Lượt</th><th>Chi phí</th></tr></thead><tbody>
+    ${trows.length ? `<div class="tablewrap"><table class="small"><thead><tr><th>Tác vụ</th><th>Lượt</th><th>Chi phí</th><th>TB mỗi lượt</th></tr></thead><tbody>
+      ${trows.map(([k, x]) => `<tr><td>${esc(AI_TASKS[k] || k)}<div class="muted">${esc(mdl(x))}</div></td><td>${x.n}</td><td>${x.usd ? usdTxt(r4(x.usd)) : 'Miễn phí'}</td><td>${x.usd ? usdTxt(r4(x.usd / Math.max(1, x.n - x.free))) : '–'}</td></tr>`).join('')}
+    </tbody></table></div>` : '<div class="muted small">Chưa có lượt gọi AI trong khoảng này.</div>'}`;
+  const est = models && rows.length ? Object.entries(TASK_TIER).filter(([, tier]) => perCall[models[tier]]).map(([k, tier]) => [k, models[tier], perCall[models[tier]]]) : [];
+  const taskEst = est.length ? `<b class="small">Theo tác vụ (ước tính mỗi lần, theo trung bình tháng của model)</b><div class="tablewrap"><table class="small"><thead><tr><th>Tác vụ</th><th>Model</th><th>Ước tính mỗi lần</th></tr></thead><tbody>
+      ${est.map(([k, m, c]) => `<tr><td>${esc(AI_TASKS[k] || k)}</td><td>${esc(MODEL_NAME(m, choices))}</td><td>~${usdTxt(r4(c))}</td></tr>`).join('')}
+      <tr><td>Đọc, tóm tắt tin báo hằng ngày</td><td>Workers AI</td><td>Miễn phí</td></tr></tbody></table></div>` : '';
+  return `<div class="ucost">
+    <div class="ustat"><div><span class="muted small">Hôm nay</span><b>${today ? usdTxt(today.usd) : '–'}</b><span class="muted small">${today ? `${today.calls} lượt gọi` : 'chưa có lượt ghi theo ngày'}</span></div>
+      <div><span class="muted small">Trung bình mỗi ngày</span><b>${usdTxt(r4(avg))}</b><span class="muted small">${inMonth.length >= 3 ? `${inMonth.length} ngày có số liệu` : `tổng tháng chia ${dayOfMonth} ngày`}</span></div></div>
+    ${modelRows}
+    ${days.length ? taskReal : `<div class="muted small">Số liệu thật theo ngày và theo tác vụ bắt đầu ghi từ lần gọi AI tiếp theo (bản cập nhật ngày 30/11/2026); tổng tháng phía trên gồm cả các lượt trước đó.</div>${taskEst}`}
+    ${days.length ? `<details><summary class="small">Chi phí từng ngày</summary><div class="tablewrap"><table class="small"><thead><tr><th>Ngày</th><th>Lượt</th><th>Chi phí</th></tr></thead><tbody>
       ${days.map((d) => `<tr><td>${esc(d.date.slice(8))}/${esc(d.date.slice(5, 7))}</td><td>${d.calls}${d.free ? ` <span class="muted">(${d.free} miễn phí)</span>` : ''}</td><td>${usdTxt(d.usd)}</td></tr>`).join('')}
-    </tbody></table></div></details>
-    <div class="muted small">Chi phí ước tính theo bảng giá tham khảo của Anthropic; số thật xem ở trang thanh toán Claude Console. TB mỗi lượt chỉ tính lượt dùng Claude.</div></div>`;
+    </tbody></table></div></details>` : ''}
+    <div class="muted small">Chi phí ước tính theo bảng giá tham khảo của Anthropic; số thật xem ở trang thanh toán Claude Console.</div></div>`;
 }
 const MODEL_NAME = (id, choices) => choices.find((c) => c.id === id)?.name || id;
 function modelBox(a) {
@@ -2737,7 +2752,7 @@ async function viewAssistant() {
     const tag = m.kind === 'share' ? '<span class="badge share">Chia sẻ tin báo</span> ' : m.option ? `<span class="badge opt">Phương án ${esc(m.option)}</span> ` : '';
     return `<article class="card adraft${m.kind === 'share' ? ' isshare' : ''}" id="ad-${d.id}"><div class="row between"><div><span class="aibadge">${icon('ai')}Trợ lý AI</span> ${tag}<span class="badge ${cls}">${lb}</span> <b>${esc(m.kind === 'share' ? m.share_title || 'Bài chia sẻ' : m.topic_title || 'Bài trợ lý')}</b> <span class="muted small">${m.angle ? `· ${esc(m.angle)}` : ''}${m.parent_title ? ` · ${esc(m.parent_title)}` : ''}</span></div>
         <span class="muted small">${d.scheduled_at ? `Hẹn ${fmtTime(d.scheduled_at)}` : ''}</span></div>
-      <div class="adgrid"><div class="msg">${esc(d.message)}</div>
+      <div class="adgrid"><div class="adbody" data-adbody="${d.id}"><div class="msg">${esc(d.message)}</div>${(d.media || []).length ? `<div class="admedia">${d.media.map((x) => `<div class="mth">${mediaThumb(x)}</div>`).join('')}</div>` : ''}</div>
       <div class="admeta">
         ${m.kind === 'share' && m.share_url ? `<div class="tf"><div class="muted small">Bài báo gốc${m.share_source ? ` (${esc(m.share_source)})` : ''}</div><a href="${esc(m.share_url)}" target="_blank" rel="noopener">${esc(m.share_title || m.share_url)}</a><div class="muted small">Đăng dạng chia sẻ liên kết: Facebook tự hiện ảnh, tiêu đề bài báo.</div></div>` : ''}
         ${m.reason ? `<div class="tf"><div class="muted small">${m.kind === 'share' ? 'Vì sao chọn tin này' : 'Vì sao nên đăng'}</div>${esc(m.reason)}</div>` : ''}
@@ -2752,7 +2767,7 @@ async function viewAssistant() {
       </div></div>
       ${['draft', 'pending', 'rejected', 'failed'].includes(d.status) ? `<details class="pfb"><summary>Góp ý để AI viết lại</summary><textarea rows="2" data-rv="${d.id}" placeholder="Ví dụ: mở bài bằng câu hỏi, nhắc buổi tập huấn ngày 5/12, bớt biểu tượng"></textarea><button class="btn sm" data-rvgo="${d.id}">Viết lại</button></details>
       ${a.can_run ? `<div class="row dtime"><label for="dt-${d.id}" class="small">Ngày giờ đăng</label><input type="datetime-local" id="dt-${d.id}" data-dtime="${d.id}" value="${d.scheduled_at ? dtLocal(d.scheduled_at) : ''}" min="${dtLocal(Date.now() / 1000 + 660)}" max="${dtLocal(Date.now() / 1000 + 30 * 86400)}"><span class="muted small" data-dtnote="${d.id}">${d.scheduled_at && d.scheduled_at < Date.now() / 1000 ? 'Giờ gợi ý đã qua, chọn giờ mới trước khi duyệt' : ''}</span></div>` : ''}
-      <div class="row">${a.can_run ? `<button class="btn sm" data-appr="${d.id}">${m.option ? `Chọn phương án ${esc(m.option)}, hẹn đăng` : 'Duyệt, hẹn đăng'} ${d.scheduled_at ? fmtTime(d.scheduled_at) : ''}</button>` : ''}<button class="btn ghost sm" data-cedit="${d.id}">Sửa trong Lịch đăng</button>${a.can_run && d.status === 'pending' ? `<button class="btn ghost sm danger" data-rej="${d.id}">Từ chối</button>` : ''}</div>` : ''}
+      <div class="row">${a.can_run ? `<button class="btn sm" data-appr="${d.id}">${m.option ? `Chọn phương án ${esc(m.option)}, hẹn đăng` : 'Duyệt, hẹn đăng'} ${d.scheduled_at ? fmtTime(d.scheduled_at) : ''}</button>` : ''}<button class="btn ghost sm" data-iedit="${d.id}">Sửa nội dung, thêm ảnh, video</button><button class="btn ghost sm" data-cedit="${d.id}">Sửa trong Lịch đăng</button>${a.can_run && d.status === 'pending' ? `<button class="btn ghost sm danger" data-rej="${d.id}">Từ chối</button>` : ''}</div>` : ''}
     </article>`;
   };
   // Gom các phương án của cùng một chỗ đăng vào một khung để Quý khách so sánh và chọn 1.
@@ -2798,7 +2813,7 @@ async function viewAssistant() {
       <div>AI đang dùng: <b>${esc(a.provider || 'chưa cài')}</b></div>
       ${a.models ? modelBox(a) : `<div class="muted small">${me.role === 'owner' ? 'Để dùng Claude: thêm biến bí mật ANTHROPIC_API_KEY trong Cloudflare (Worker farmbase-social, Settings, Variables and Secrets). Chưa có thì hệ thống dùng Workers AI miễn phí.' : ''}</div>`}
       <div class="stat"><span class="n">${usage.usd ? `~${usage.usd.toLocaleString('vi-VN')} USD` : '0 USD'}</span> <span class="muted small">ước tính tháng này${usage.rows.length ? ` · ${usage.rows.reduce((x, r) => x + r.calls, 0)} lượt gọi` : ''}</span></div>
-      <div id="ucost">${usageTables(usage, a.model_choices || [], 'month')}</div>
+      <div id="ucost">${usageTables(usage, a.model_choices || [], 'month', a.models)}</div>
       <div class="muted small">Claude điều phối: Sonnet viết bài và prompt hình, Haiku tự kiểm tra; Workers AI miễn phí đọc tin báo hằng ngày. AI chỉ đọc bản tóm tắt chủ đề và kiến thức; phần hướng dẫn cố định được cache; mỗi Trang 1 lần lập kế hoạch mỗi tuần.</div></div></div>
     ${keysHtml}
     ${engagementHtml(a)}
@@ -2807,7 +2822,7 @@ async function viewAssistant() {
     ${promptsHtml(a)}
     <h2 class="sec">Kế hoạch tuần</h2>${plansHtml}`;
   bindPrompts(v, lib);
-  const ubind = () => v.querySelector('#uper')?.addEventListener('change', (e) => { v.querySelector('#ucost').innerHTML = usageTables(usage, a.model_choices || [], e.target.value); ubind(); });
+  const ubind = () => v.querySelector('#uper')?.addEventListener('change', (e) => { v.querySelector('#ucost').innerHTML = usageTables(usage, a.model_choices || [], e.target.value, a.models); ubind(); });
   ubind();
   bindDesign(v, viewAssistant);
   bindCoworkKeys(v, viewAssistant);
@@ -2892,6 +2907,44 @@ async function viewAssistant() {
     try { await api(`/api/content/${b.dataset.rej}/reject`, { method: 'POST', body: { reason: 'Từ chối ở Trợ lý AI' } }); viewAssistant(); } catch (e) { toast(e.message); }
   }));
   v.querySelectorAll('[data-cedit]').forEach((b) => (b.onclick = () => { Object.assign(calState, { status: '', page: a.page.id, view: 'list', focus: Number(b.dataset.cedit) }); go('lich-dang'); }));
+  // Sửa trực tiếp trên thẻ: nội dung bài, ảnh và video (tải lên mới hoặc chọn từ Kho ảnh, video của Trang).
+  v.querySelectorAll('[data-iedit]').forEach((b) => (b.onclick = () => {
+    const d = a.drafts.find((x) => x.id === Number(b.dataset.iedit));
+    const box = v.querySelector(`[data-adbody="${d.id}"]`);
+    if (!d || !box || box.dataset.editing) return;
+    box.dataset.editing = '1';
+    let media = [...(d.media || [])];
+    const draw = () => {
+      box.querySelector('[data-ilist]').innerHTML = media.length ? media.map((x, i) => `<div class="mth">${mediaThumb(x)}<button type="button" class="mx" data-irm="${i}" title="Bỏ file này" aria-label="Bỏ file này">×</button></div>`).join('') : '<div class="muted small">Chưa có ảnh, video.</div>';
+      box.querySelectorAll('[data-irm]').forEach((x) => (x.onclick = () => { media.splice(Number(x.dataset.irm), 1); draw(); }));
+    };
+    box.innerHTML = `<label class="small" for="im-${d.id}">Nội dung bài</label><textarea id="im-${d.id}" rows="14" data-imsg>${esc(d.message)}</textarea>
+      <div class="small" style="margin-top:8px">Ảnh, video đăng kèm</div><div class="admedia" data-ilist></div>
+      <div class="row"><label class="btn ghost sm">Tải ảnh, video lên<input type="file" accept="image/jpeg,image/png,image/webp,video/mp4" multiple hidden data-ifile></label><button type="button" class="btn ghost sm" data-ipick>Chọn từ Kho ảnh, video</button><span class="muted small" data-inote></span></div>
+      ${d.ai_meta.kind === 'share' ? '<div class="muted small">Bài chia sẻ tin báo: có ảnh, video thì Facebook đăng dạng ảnh, video và liên kết bài báo nằm trong nội dung; không có thì đăng dạng chia sẻ liên kết.</div>' : ''}
+      <div class="muted small">Nhiều ảnh đăng thành album; video chỉ đăng 1 file (ảnh sẽ không kèm theo).</div>
+      <div class="row"><button type="button" class="btn sm" data-isave>Lưu thay đổi</button><button type="button" class="btn ghost sm" data-icancel>Hủy</button></div>`;
+    draw();
+    const note = box.querySelector('[data-inote]');
+    box.querySelector('[data-ifile]').onchange = async (e) => {
+      for (const file of [...e.target.files]) {
+        note.textContent = `Đang tải ${file.name}…`;
+        try { media.push((await uploadFile(file, { page_id: a.page.id, topic_id: d.topic_id || '' })).media); draw(); } catch (err) { toast(`${file.name}: ${err.message}`); }
+      }
+      note.textContent = ''; e.target.value = '';
+    };
+    box.querySelector('[data-ipick]').onclick = () => pickMedia(a.page.id, (items) => { for (const x of items) if (!media.some((m) => m.id === x.id)) media.push(x); draw(); });
+    box.querySelector('[data-icancel]').onclick = () => viewAssistant();
+    box.querySelector('[data-isave]').onclick = async (e) => {
+      const message = box.querySelector('[data-imsg]').value.trim();
+      if (!message && !media.length) { toast('Vui lòng nhập nội dung'); return; }
+      e.target.disabled = true;
+      try {
+        await api(`/api/content/${d.id}`, { method: 'PATCH', body: { message, link: d.link || '', image_url: d.image_url || '', scheduled_at: d.scheduled_at || '', media_ids: media.map((x) => x.id) } });
+        toast('Đã lưu bài'); viewAssistant();
+      } catch (err) { toast(err.message); e.target.disabled = false; }
+    };
+  }));
 }
 
 // ---------- Kho ảnh, video theo Fanpage ----------
