@@ -857,6 +857,15 @@ step('lịch đăng: gửi duyệt, từ chối, duyệt đăng ảnh, chọn Tr
   r = await mgr.req('/api/assistant?page_id=111');
   assert.equal(r.status, 200);
   assert.equal(r.data.can_settings, false); assert.equal(r.data.can_run, true);
+  // Giờ đăng gợi ý: thêm, bớt, sửa (1 đến 4 giờ, số bài mỗi ngày = số giờ)
+  r = await owner.req('/api/assistant/settings', { method: 'PUT', body: { page_id: '111', on: true, times: [], website: true } });
+  assert.equal(r.status, 400, 'cần ít nhất 1 giờ');
+  r = await owner.req('/api/assistant/settings', { method: 'PUT', body: { page_id: '111', on: true, times: ['07:30', '11:30', '16:30', '19:30', '21:00'], website: true } });
+  assert.equal(r.status, 400, 'tối đa 4 giờ');
+  r = await owner.req('/api/assistant/settings', { method: 'PUT', body: { page_id: '111', on: true, times: ['19:30', '07:30', '19:30', '11:30'], website: true } });
+  assert.equal(r.status, 200);
+  r = await owner.req('/api/assistant?page_id=111');
+  assert.deepEqual(r.data.cfg.times, ['07:30', '11:30', '19:30'], 'bỏ giờ trùng, sắp tăng dần'); assert.equal(r.data.cfg.per_day, 3);
   r = await owner.req('/api/assistant/settings', { method: 'PUT', body: { page_id: '111', on: true, per_day: 1, times: ['19:30'], website: true } });
   assert.equal(r.status, 200);
   // Tin báo trong kho kiến thức để trợ lý soạn bài chia sẻ
