@@ -553,3 +553,13 @@ table.cards td { overflow-wrap: anywhere; }
 .atlist { display: flex; flex-wrap: wrap; gap: 10px; margin: 8px 0 6px; }
 .atrow { display: inline-flex; align-items: center; gap: 6px; }
 .atrow input[type=time] { width: auto; min-width: 130px; }
+
+/* Chi phí AI theo ngày, tác vụ */
+.ucost { margin: 10px 0; display: grid; gap: 8px; }
+.ustat { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.ustat > div { background: var(--sprout, #E3F1E8); border-radius: 10px; padding: 8px 10px; display: grid; }
+.ustat b { font-size: 1.15rem; }
+.ucost table td .muted { font-size: .8rem; }
+.ucost .tablewrap { overflow-x: auto; }
+.ucost th, .ucost td { padding: 6px 6px; }
+.ucost .row select { width: auto; }

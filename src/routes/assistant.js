@@ -686,6 +686,18 @@ function usageCost(u) {
   return { usd: Math.round(usd * 100) / 100, rows };
 }
 
+// Chi phí AI theo ngày và tác vụ trong 31 ngày gần nhất (giờ Việt Nam), mới nhất trước.
+async function usageDays(env, today) {
+  const { results } = await env.DB.prepare("SELECT key, value FROM social_settings WHERE key >= ? AND key < 'ai_usage_d;' ORDER BY key DESC LIMIT 31")
+    .bind(`ai_usage_d:${addDays(today, -30)}`).all();
+  return results.map((r) => {
+    const tasks = parseJson(r.value) || {};
+    let usd = 0, calls = 0, free = 0;
+    for (const t of Object.values(tasks)) { usd += t.usd || 0; calls += t.n || 0; free += t.free || 0; }
+    return { date: r.key.slice(11), usd: Math.round(usd * 1e4) / 1e4, calls, free, tasks };
+  });
+}
+
 // Trang Trợ lý AI chỉ hiện bài chưa duyệt (chờ duyệt, nháp, lỗi khi gửi); bài đã duyệt, đã đăng, từ chối xem ở danh sách bài AI.
 const OPEN_STATUS = ['pending', 'draft', 'failed'];
 const OPEN_SQL = OPEN_STATUS.map((x) => `'${x}'`).join(',');
@@ -733,6 +745,7 @@ export async function assistantState(request, env, user) {
   const design = await jobsForContents(env, request, drafts.results.map((d) => d.id));
   const month = new Date((t + VN) * 1000).toISOString().slice(0, 7);
   const usage = usageCost(await getSetting(env, `ai_usage:${month}`, {}));
+  const days = await usageDays(env, today);
   const pending = await env.DB.prepare("SELECT COUNT(*) AS n FROM social_topic_suggestions WHERE page_id = ? AND status = 'pending'").bind(pid).first();
   let engagement = null;
   try { engagement = await pageEngagement(env, pid); } catch (e) { engagement = { error: e.message, windows: [], topics: [], top: [], low: [] }; }
@@ -746,7 +759,7 @@ export async function assistantState(request, env, user) {
     plans: [plan, planNext].filter(Boolean),
     drafts: drafts.results.map((d) => ({ ...d, ai_meta: parseJson(d.ai_meta) || {}, design: design[d.id] || null })),
     last_run: settings.last_run || null, last_log: settings.last_log || [],
-    usage: { month, ...usage }, provider: PROVIDER_LABELS[aiProvider(env)] || null,
+    usage: { month, ...usage, days }, provider: PROVIDER_LABELS[aiProvider(env)] || null,
     models: aiProvider(env) === 'claude' ? await claudeModels(env) : null,
     model_choices: MODEL_CHOICES.map((m) => ({ ...m, price: PRICES[m.id], per_post: Math.round(costPerPost(m.id, 'claude-haiku-5-5') * 10000) / 10000 })),
     can_models: user.role === 'owner',
