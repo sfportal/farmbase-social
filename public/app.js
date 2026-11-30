@@ -70,7 +70,7 @@ function modal(html, onMount) {
 
 function confirmBox(title, text, okLabel = 'Đồng ý', danger = false) {
   return new Promise((resolve) => {
-    modal(`<h2>${esc(title)}</h2><p class="muted">${esc(text)}</p>
+    modal(`<h2>${esc(title)}</h2><p class="muted" style="white-space:pre-line">${esc(text)}</p>
       <div class="actions"><button class="btn ghost" data-no>Hủy</button><button class="btn ${danger ? 'danger' : ''}" data-yes>${esc(okLabel)}</button></div>`,
     (m, close) => {
       m.querySelector('[data-no]').onclick = () => { close(); resolve(false); };
@@ -2898,7 +2898,13 @@ async function viewAssistant() {
   v.querySelectorAll('[data-appr]').forEach((b) => (b.onclick = async () => {
     const d = byId[b.dataset.appr];
     const when = d.scheduled_at && d.scheduled_at > Date.now() / 1000 + 600 ? `hẹn đăng lúc ${fmtTime(d.scheduled_at)}` : 'đăng ngay';
-    if (!(await confirmBox(d.ai_meta.option ? `Chọn phương án ${d.ai_meta.option}?` : 'Duyệt bài?', `Bài sẽ được gửi lên Fanpage "${a.page.name}" và ${when}.${d.ai_meta.option ? ' Phương án còn lại tự chuyển sang Từ chối.' : ''}`, 'Duyệt'))) return;
+    // Nêu rõ bài nào (dòng đầu), có hình chưa, Cowork còn đang làm hình không, để tránh duyệt nhầm bài.
+    const first = String(d.message || '').split('\n').find((x) => x.trim()) || '';
+    const job = d.design;
+    const warn = [];
+    if (job && ['moi', 'dang_lam'].includes(job.status)) warn.push(`Cowork đang ${job.request_type === 'revise' ? 'làm lại' : 'làm'} hình cho bài này; duyệt bây giờ sẽ hủy việc thiết kế`);
+    if (!(d.media || []).length && d.ai_meta.kind !== 'share') warn.push('Bài chưa gắn ảnh, video: sẽ đăng chỉ có chữ');
+    if (!(await confirmBox(d.ai_meta.option ? `Chọn phương án ${d.ai_meta.option}?` : 'Duyệt bài?', `"${first.slice(0, 90)}${first.length > 90 ? '…' : ''}"\n\nBài sẽ được gửi lên Fanpage "${a.page.name}" và ${when}.${d.ai_meta.option ? ' Phương án còn lại tự chuyển sang Từ chối.' : ''}${warn.length ? `\n\nLưu ý: ${warn.join('. ')}.` : ''}`, warn.length ? 'Vẫn duyệt' : 'Duyệt', !!warn.length))) return;
     b.disabled = true;
     try { const r = await api(`/api/content/${d.id}/approve`, { method: 'POST' }); toast(r.item.status === 'failed' ? `Facebook báo lỗi: ${r.item.last_error || ''}` : 'Đã duyệt và gửi lên Facebook'); viewAssistant(); } catch (e) { toast(e.message); b.disabled = false; }
   }));
