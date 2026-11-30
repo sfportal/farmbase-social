@@ -41,7 +41,7 @@ export async function machineUser(env, request) {
 export async function listKeys(request, env, user) {
   requireRole(user, 'owner');
   const { results } = await env.DB.prepare(
-    'SELECT k.id, k.name, k.prefix, k.created_at, k.last_used_at, k.revoked_at, u.name AS user_name, u.email AS user_email FROM social_api_keys k JOIN social_users u ON u.id = k.user_id ORDER BY k.id DESC LIMIT 50'
+    'SELECT k.id, k.name, k.prefix, k.created_at, k.last_used_at, k.revoked_at, u.name AS user_name, u.email AS user_email FROM social_api_keys k JOIN social_users u ON u.id = k.user_id WHERE k.scope = \'design\' ORDER BY k.id DESC LIMIT 50'
   ).all();
   return json({ items: results });
 }
@@ -51,7 +51,7 @@ export async function createKey(request, env, user) {
   requireRole(user, 'owner');
   const b = await readJson(request);
   const name = String(b.name || '').trim().slice(0, 80) || 'Cowork trên máy Mac';
-  const active = await env.DB.prepare('SELECT COUNT(*) AS n FROM social_api_keys WHERE revoked_at IS NULL').first();
+  const active = await env.DB.prepare('SELECT COUNT(*) AS n FROM social_api_keys WHERE revoked_at IS NULL AND scope = \'design\'').first();
   if (active.n >= 5) throw new HttpError(400, 'Tối đa 5 mã đang dùng, vui lòng thu hồi bớt mã cũ', 'too_many');
   const key = `fbc_${randomToken(24)}`;
   const t = now();
@@ -64,7 +64,7 @@ export async function createKey(request, env, user) {
 // POST /api/cowork-keys/:id/revoke
 export async function revokeKey(request, env, user, id) {
   requireRole(user, 'owner');
-  const r = await env.DB.prepare('UPDATE social_api_keys SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL RETURNING name').bind(now(), Number(id)).first();
+  const r = await env.DB.prepare('UPDATE social_api_keys SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL AND scope = \'design\' RETURNING name').bind(now(), Number(id)).first();
   if (!r) throw new HttpError(404, 'Không tìm thấy mã hoặc mã đã thu hồi', 'not_found');
   await audit(env, request, user.id, 'cowork_key_revoked', r.name, { id: Number(id) });
   return json({ ok: true });

@@ -103,6 +103,7 @@ const I = {
   pages: '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8 8h8M8 12h8M8 16h5"/>',
   users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.4-5 6.5-5s5.7 1.5 6.5 5"/><circle cx="17" cy="9" r="2.5"/><path d="M17 14c2.3 0 4 1.2 4.6 3.5"/>',
   log: '<path d="M6 3h9l4 4v14H6z"/><path d="M9 11h7M9 15h7"/>',
+  plug: '<path d="M9 3v5M15 3v5"/><path d="M6 8h12v3a6 6 0 0 1-12 0z"/><path d="M12 17v4"/>',
   me: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4.2-6 8-6s7 2 8 6"/>',
   report: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   ads: '<path d="M3 10v4l11 5V5z"/><path d="M14 8a4 4 0 0 1 0 8M6 14.5 7.5 20h3l-1.3-4.3"/>',
@@ -138,7 +139,7 @@ function navItems() {
     ...(mgr ? [{ r: 'quang-cao', label: 'Quảng cáo', ic: 'ads', sec: 'Hiệu quả' }] : []),
     { r: 'fanpage', label: 'Fanpage', ic: 'pages', sec: 'Quản trị' },
     { r: 'quy-dinh', label: 'Quy định đăng bài', ic: 'rule', sec: 'Quản trị' },
-    ...(me.role === 'owner' ? [{ r: 'nhan-vien', label: 'Nhân viên', ic: 'users', sec: 'Quản trị' }, { r: 'nhat-ky', label: 'Nhật ký', ic: 'log', sec: 'Quản trị' }] : []),
+    ...(me.role === 'owner' ? [{ r: 'nhan-vien', label: 'Nhân viên', ic: 'users', sec: 'Quản trị' }, { r: 'nhat-ky', label: 'Nhật ký', ic: 'log', sec: 'Quản trị' }, { r: 'ket-noi-api', label: 'Kết nối API, MCP', ic: 'plug', sec: 'Quản trị' }] : []),
     { r: 'tai-khoan', label: 'Tài khoản', ic: 'me', sec: 'foot' },
   ];
   return items;
@@ -2046,7 +2047,7 @@ const ACTIONS = {
   post_created: 'Soạn bài nháp', post_updated: 'Sửa bài', post_time_changed: 'Đổi giờ đăng', post_submitted: 'Gửi duyệt bài', post_rejected: 'Từ chối bài',
   post_published: 'Đăng bài lên Fanpage', post_scheduled: 'Hẹn giờ đăng bài', post_publish_failed: 'Đăng bài lỗi',
   post_cancelled: 'Hủy lịch đăng', post_rescheduled: 'Sửa bài hẹn giờ', page_style_updated: 'Thiết lập footer Fanpage', source_added: 'Thêm nguồn nội dung', competitor_added: 'Thêm đối thủ', competitor_updated: 'Sửa đối thủ', competitor_removed: 'Xóa đối thủ', competitor_item_added: 'Lưu quảng cáo, bài đối thủ', competitor_item_removed: 'Xóa mục đối thủ', competitors_fetched: 'Cập nhật dữ liệu đối thủ', competitor_report: 'AI tổng hợp đối thủ', video_keywords_updated: 'Sửa từ khóa video tham khảo', videos_fetched: 'Lấy video tham khảo', videos_searched: 'Tìm video YouTube', video_added: 'Lưu video tham khảo', source_removed: 'Bỏ nguồn nội dung', post_deleted: 'Xóa bài nháp',
-  media_uploaded: 'Tải ảnh/video lên', media_updated: 'Sửa thông tin ảnh/video', media_deleted: 'Xóa ảnh/video khỏi kho', ai_models_updated: 'Đổi model Claude', prompt_accepted: 'Thêm prompt bổ sung', prompt_dismissed: 'Bỏ qua prompt đề xuất', rules_updated: 'Sửa quy định đăng bài', ai_written: 'AI viết bài', ai_media_prompt: 'AI tạo prompt hình ảnh, video', media_to_prompt: 'Ảnh, video thành prompt', prompt_extra_added: 'Lưu prompt bổ sung',
+  media_uploaded: 'Tải ảnh/video lên', media_updated: 'Sửa thông tin ảnh/video', media_deleted: 'Xóa ảnh/video khỏi kho', ai_models_updated: 'Đổi model Claude', prompt_accepted: 'Thêm prompt bổ sung', prompt_dismissed: 'Bỏ qua prompt đề xuất', rules_updated: 'Sửa quy định đăng bài', ai_written: 'AI viết bài', ai_media_prompt: 'AI tạo prompt hình ảnh, video', media_to_prompt: 'Ảnh, video thành prompt', prompt_extra_added: 'Lưu prompt bổ sung', api_key_created: 'Tạo mã API', api_key_revoked: 'Thu hồi mã API', api_post_created: 'API tạo bài chờ duyệt', api_knowledge_added: 'API thêm tài liệu kiến thức',
   inbox_replied: 'Trả lời khách', autoreply_updated: 'Sửa tự trả lời bình luận',
   topics_seeded: 'Nạp bộ chủ đề mẫu', topics_replaced: 'Thay bộ chủ đề mẫu', topic_created: 'Thêm chủ đề', topic_updated: 'Sửa chủ đề', topic_deleted: 'Xóa chủ đề', page_brief_updated: 'Sửa hồ sơ Fanpage',
   knowledge_added: 'Nạp tài liệu', knowledge_updated: 'Sửa tài liệu kiến thức', knowledge_deleted: 'Xóa kiến thức', suggestion_accepted: 'Chấp nhận đề xuất chủ đề', suggestion_dismissed: 'Bỏ qua đề xuất chủ đề',
@@ -2145,7 +2146,7 @@ async function viewAudit() {
 // ---------- Tài khoản ----------
 function viewAccount() {
   layout('tai-khoan', 'Tài khoản', esc(`${me.email} · ${me.role_label}`), `
-    ${me.role === 'owner' ? '<div class="card only-mobile"><h2>Quản trị</h2><div class="row"><a class="btn ghost" href="#/nhan-vien">Nhân viên</a><a class="btn ghost" href="#/nhat-ky">Nhật ký</a></div></div>' : ''}
+    ${me.role === 'owner' ? '<div class="card only-mobile"><h2>Quản trị</h2><div class="row"><a class="btn ghost" href="#/nhan-vien">Nhân viên</a><a class="btn ghost" href="#/nhat-ky">Nhật ký</a><a class="btn ghost" href="#/ket-noi-api">Kết nối API, MCP</a></div></div>' : ''}
     <div class="card only-mobile"><h2>Mục khác</h2><div class="row"><a class="btn ghost" href="#/bai-dang">Bài đăng</a><a class="btn ghost" href="#/quy-dinh">Quy định đăng bài</a><a class="btn ghost" href="#/bao-cao">Báo cáo</a><a class="btn ghost" href="/prompt/">Thư viện prompt</a>${me.role !== 'agent' ? '<a class="btn ghost" href="#/nguon-noi-dung">Nguồn nội dung</a>' : ''}${me.role === 'owner' || me.role === 'manager' ? '<a class="btn ghost" href="#/quang-cao">Quảng cáo</a>' : ''}</div></div>
     <div class="card"><h2>Đổi mật khẩu</h2>${passwordForm(false)}</div>
     <div class="card"><h2>Cài lên điện thoại</h2><p class="muted small" style="margin-top:0">
@@ -2515,16 +2516,35 @@ function modelBox(a) {
     <button class="btn sm" id="msave2">Lưu model</button></details>`;
 }
 
+const ENG_CLS = { topic: 'Gắn chủ đề', guess: 'Đoán theo từ khóa', share: 'Chia sẻ tin báo, liên kết', other: 'Khác', profile: 'Đổi ảnh đại diện, ảnh bìa (không tính)' };
+function engClass(p) {
+  if (p.cls === 'topic') return `Chủ đề: ${p.topic}`;
+  if (p.cls === 'guess') return `Đoán: ${p.topic}${p.hits?.length ? ` (khớp "${p.hits.join('", "')}")` : ''}`;
+  if (p.cls === 'other') return p.source === 'facebook' ? 'Khác: đăng thẳng trên Facebook, không khớp chủ đề nào' : 'Khác: soạn trên hệ thống, chưa gắn chủ đề';
+  if (p.cls === 'share') return p.source === 'system' ? 'Chia sẻ tin báo (trợ lý AI)' : 'Chia sẻ liên kết trên Facebook';
+  return ENG_CLS[p.cls] || '';
+}
 function engagementHtml(a) {
   const e = a.engagement;
   if (!e) return '';
   if (!e.windows?.length) return `<div class="card"><h2>Tương tác bài đã đăng</h2><div class="muted small">${e.error ? `Chưa đọc được số liệu từ Facebook: ${esc(e.error)}` : 'Chưa có bài nào trong 30 ngày qua.'}</div></div>`;
   const w = e.windows.map((x) => `<div class="stat"><span class="muted small">${x.days} ngày qua</span><span class="n">${fmtNum(x.posts)} bài</span><span class="small">${fmtNum(x.engagement)} tương tác · TB ${fmtNum(x.avg)}/bài</span></div>`).join('');
-  const tp = (e.topics || []).filter((t) => t.share || t.posts).map((t) => `<tr><td data-l="Chủ đề">${esc(t.title)}</td><td data-l="Kế hoạch">${t.share}%</td><td data-l="Thực tế">${t.posts ? `${t.actual}% (${t.posts} bài)` : '–'}</td><td data-l="TB tương tác">${t.posts ? fmtNum(t.avg) : '–'}</td></tr>`).join('');
-  const pl = (list) => list.map((p) => `<div class="small">• <b>${fmtNum(p.engagement)}</b> ${p.permalink_url ? `<a href="${esc(p.permalink_url)}" target="_blank" rel="noopener">${esc(p.line || '(không có chữ)')}</a>` : esc(p.line)}${p.topic ? ` <span class="muted">[${esc(p.topic)}]</span>` : ''}</div>`).join('');
+  const x = e.extra;
+  let tp = (e.topics || []).filter((t) => t.share || t.posts).map((t) => `<tr><td data-l="Chủ đề">${esc(t.title)}</td><td data-l="Kế hoạch">${t.share}%</td><td data-l="Thực tế">${t.posts ? `${t.actual}% (${t.posts} bài${t.guessed ? `, ${t.guessed} đoán` : ''})` : '–'}</td><td data-l="TB tương tác">${t.posts ? fmtNum(t.avg) : '–'}</td></tr>`).join('');
+  if (x) {
+    tp += `<tr class="engx"><td data-l="Chủ đề">Chia sẻ tin báo, liên kết<div class="muted small">bài trợ lý chia sẻ tin báo và liên kết chia sẻ trên Facebook</div></td><td data-l="Kế hoạch">–</td><td data-l="Thực tế">${x.share.posts ? `${x.share.actual}% (${x.share.posts} bài)` : '–'}</td><td data-l="TB tương tác">${x.share.posts ? fmtNum(x.share.avg) : '–'}</td></tr>`;
+    tp += `<tr class="engx"><td data-l="Chủ đề">Khác, không khớp chủ đề${x.other.posts ? `<div class="muted small">${x.other.facebook} bài đăng thẳng trên Facebook, ${x.other.system} bài soạn trên hệ thống chưa gắn chủ đề</div>` : ''}</td><td data-l="Kế hoạch">–</td><td data-l="Thực tế">${x.other.posts ? `${x.other.actual}% (${x.other.posts} bài)` : '–'}</td><td data-l="TB tương tác">${x.other.posts ? fmtNum(x.other.avg) : '–'}</td></tr>`;
+  }
+  const head = e.evaluated !== undefined
+    ? `Theo chủ đề (30 ngày, ${e.evaluated} bài nội dung: ${e.tagged} gắn chủ đề khi soạn, ${e.guessed} đoán theo từ khóa)`
+    : `Theo chủ đề (30 ngày, ${e.tagged}/${e.total} bài do hệ thống đăng có gắn chủ đề)`;
+  const pl = (list) => list.map((p) => `<div class="small">• <b>${fmtNum(p.engagement)}</b> ${p.permalink_url ? `<a href="${esc(p.permalink_url)}" target="_blank" rel="noopener">${esc(p.line || '(không có chữ)')}</a>` : esc(p.line)}${p.cls ? ` <span class="muted">[${esc(engClass(p))}]</span>` : p.topic ? ` <span class="muted">[${esc(p.topic)}]</span>` : ''}</div>`).join('');
+  const items = e.items || [];
   return `<section class="card eng"><div class="row between"><h2 style="margin:0">Tương tác bài đã đăng</h2><span class="muted small">cập nhật ${fmtTime(e.at)}${e.error ? ' · lần đọc gần nhất lỗi' : ''}</span></div>
     <div class="grid g3">${w}</div>
-    ${tp ? `<h3>Theo chủ đề (30 ngày, ${e.tagged}/${e.total} bài do hệ thống đăng có gắn chủ đề)</h3><div class="tscroll"><table class="cards"><thead><tr><th>Chủ đề</th><th>Tỷ trọng kế hoạch</th><th>Thực tế</th><th>TB tương tác/bài</th></tr></thead><tbody>${tp}</tbody></table></div>` : ''}
+    ${tp ? `<h3>${esc(head)}</h3><div class="tscroll"><table class="cards"><thead><tr><th>Chủ đề</th><th>Tỷ trọng kế hoạch</th><th>Thực tế</th><th>TB tương tác/bài</th></tr></thead><tbody>${tp}</tbody></table></div>
+      <div class="muted small">Thực tế tính trên mọi bài nội dung trong 30 ngày${x?.profile ? `, không tính ${x.profile} bài đổi ảnh đại diện, ảnh bìa` : ''}. Bài chưa gắn chủ đề được đoán theo từ khóa của chủ đề con (sửa từ khóa ở mục Chủ đề nội dung); không khớp thì xếp vào Khác.</div>` : ''}
+    ${items.length ? `<details id="engitems"><summary class="small">Xem phân loại từng bài (${items.length})</summary>${items.map((p) => `<div class="small engi">• ${fmtTime(p.created_time)} · <b>${fmtNum(p.engagement)}</b> tương tác · ${p.permalink_url ? `<a href="${esc(p.permalink_url)}" target="_blank" rel="noopener">${esc(p.line || '(không có chữ)')}</a>` : esc(p.line)}<div class="muted">${esc(engClass(p))}</div></div>`).join('')}</details>` : ''}
     <div class="grid g2">${e.top?.length ? `<div><h3>Tương tác cao</h3>${pl(e.top)}</div>` : ''}${e.low?.length ? `<div><h3>Tương tác thấp</h3>${pl(e.low)}</div>` : ''}</div>
     <div class="muted small">Trợ lý dùng số liệu này khi lập kế hoạch, soạn bài, và đề xuất cân chỉnh chủ đề vào sáng thứ Hai, thứ Năm. Đề xuất chỉ áp dụng khi Quý khách bấm Chấp nhận.</div>
     ${a.can_run ? '<div class="row"><button class="btn ghost sm" id="engsug">Phân tích và đề xuất cân chỉnh chủ đề</button></div>' : ''}</section>`;
@@ -2624,6 +2644,58 @@ function bindCoworkKeys(v, reload) {
   v.querySelectorAll('[data-cwrev]').forEach((b) => (b.onclick = async () => {
     if (!(await confirmBox('Thu hồi mã kết nối?', 'Cowork dùng mã này sẽ không lấy việc hay tải hình lên được nữa.', 'Thu hồi', true))) return;
     try { await api(`/api/cowork-keys/${b.dataset.cwrev}/revoke`, { method: 'POST' }); reload(); } catch (e) { toast(e.message); }
+  }));
+}
+
+// ---------- Kết nối API, MCP cho hệ thống bên ngoài (Chủ hệ thống) ----------
+async function viewApi() {
+  layout('ket-noi-api', 'Kết nối API, MCP', 'Cho phần mềm khác, Claude hoặc đối tác truy cập FarmBase Social bằng mã API', '<div class="muted">Đang tải…</div>');
+  const d = await api('/api/api-keys');
+  const v = document.getElementById('view');
+  const base = location.origin;
+  const pname = (id) => d.pages.find((p) => p.id === id)?.name || id;
+  v.innerHTML = `<section class="card"><h2>Tạo mã API</h2>
+      <p class="small">Mã API chỉ đọc dữ liệu hoặc tạo bài ở trạng thái <b>chờ duyệt</b>. Mã không đăng bài, không duyệt bài, không gửi tin nhắn và không xóa dữ liệu. Mỗi mã chỉ hiện một lần; mất mã thì thu hồi và tạo mã mới.</p>
+      <label for="akname">Tên mã (phần mềm hoặc đối tác dùng mã)</label><input id="akname" maxlength="80" placeholder="Ví dụ: n8n văn phòng, Claude Code của nhóm nội dung">
+      <label for="akscope">Quyền</label><select id="akscope"><option value="api_read">Chỉ đọc: Fanpage, bài đăng, chủ đề, kho kiến thức</option><option value="api_write">Đọc và tạo bài chờ duyệt, thêm tài liệu vào kho kiến thức</option></select>
+      <div class="small" style="margin-top:10px">Fanpage được dùng <span class="muted">(không chọn Trang nào = mọi Trang)</span></div>
+      <div class="akpages">${d.pages.map((p) => `<label class="check"><input type="checkbox" value="${esc(p.id)}" data-akpage> ${esc(p.name)}</label>`).join('') || '<div class="muted small">Chưa có Fanpage.</div>'}</div>
+      <div class="actions"><button class="btn" id="aknew">Tạo mã API</button></div><div id="akout"></div></section>
+    <section class="card"><h2>Mã API đang có</h2>
+      ${d.items.length ? `<div class="tscroll"><table class="cards"><thead><tr><th>Tên</th><th>Quyền, Fanpage</th><th>Dùng lần cuối</th><th></th></tr></thead><tbody>${d.items.map((k) => `<tr><td data-l="Tên">${esc(k.name)}<div class="muted small"><code>${esc(k.prefix)}…</code> · ${esc(k.user_name || '')}</div></td>
+        <td data-l="Quyền, Fanpage" class="small">${esc(d.scopes[k.scope] || k.scope)}<div class="muted">${k.page_ids ? k.page_ids.map((x) => esc(pname(x))).join(', ') : 'Mọi Fanpage'}</div></td>
+        <td data-l="Dùng lần cuối" class="small">${k.revoked_at ? `Đã thu hồi ${fmtTime(k.revoked_at)}` : k.last_used_at ? fmtTime(k.last_used_at) : 'chưa dùng'}</td>
+        <td>${k.revoked_at ? '' : `<button class="btn ghost sm danger" data-akrev="${k.id}">Thu hồi</button>`}</td></tr>`).join('')}</tbody></table></div>` : '<div class="muted small">Chưa có mã API nào.</div>'}</section>
+    <section class="card"><h2>Hướng dẫn cho bên kết nối</h2>
+      <p class="small">Gửi kèm mã: <code>Authorization: Bearer fbk_…</code>. Gửi mã cho đối tác qua kênh an toàn, không dán vào nhóm chat chung.</p>
+      <h3>API (REST, JSON)</h3>
+      <div class="tscroll"><table class="small"><thead><tr><th>Lệnh</th><th>Việc</th><th>Quyền</th></tr></thead><tbody>
+        <tr><td><code>GET /api/v1/pages</code></td><td>Danh sách Fanpage</td><td>Đọc</td></tr>
+        <tr><td><code>GET /api/v1/posts?page_id=&amp;status=&amp;limit=&amp;offset=</code></td><td>Danh sách bài</td><td>Đọc</td></tr>
+        <tr><td><code>GET /api/v1/posts/{id}</code></td><td>Xem một bài</td><td>Đọc</td></tr>
+        <tr><td><code>GET /api/v1/topics?page_id=</code></td><td>Chủ đề nội dung</td><td>Đọc</td></tr>
+        <tr><td><code>GET /api/v1/knowledge?page_id=</code></td><td>Kho kiến thức</td><td>Đọc</td></tr>
+        <tr><td><code>POST /api/v1/posts</code> {page_id, message, link, scheduled_at}</td><td>Tạo bài chờ duyệt</td><td>Ghi</td></tr>
+        <tr><td><code>POST /api/v1/knowledge</code> {page_id, title, body, url}</td><td>Thêm tài liệu kiến thức</td><td>Ghi</td></tr>
+      </tbody></table></div>
+      <div class="pre small codeblk">curl ${esc(base)}/api/v1/pages -H "Authorization: Bearer fbk_…"</div>
+      <h3>MCP (cho Claude và tác tử AI)</h3>
+      <p class="small">Địa chỉ máy chủ MCP (Streamable HTTP): <code>${esc(base)}/api/mcp</code>. Công cụ: list_pages, list_posts, get_post, list_topics, list_knowledge, create_post, add_knowledge (hai công cụ cuối cần mã quyền ghi).</p>
+      <div class="small">Claude Code:</div><div class="pre small codeblk">claude mcp add --transport http farmbase-social ${esc(base)}/api/mcp --header "Authorization: Bearer fbk_…"</div>
+      <div class="small">Claude Desktop (thêm vào claude_desktop_config.json):</div><div class="pre small codeblk">${esc(JSON.stringify({ mcpServers: { 'farmbase-social': { command: 'npx', args: ['-y', 'mcp-remote', `${base}/api/mcp`, '--header', 'Authorization: Bearer fbk_…'] } } }, null, 2))}</div>
+      <p class="muted small">Mọi bài tạo qua API, MCP hiện ở Lịch đăng với trạng thái Chờ duyệt; thao tác ghi được lưu trong Nhật ký.</p></section>`;
+  v.querySelector('#aknew').onclick = async () => {
+    const page_ids = [...v.querySelectorAll('[data-akpage]:checked')].map((x) => x.value);
+    try {
+      const r = await api('/api/api-keys', { method: 'POST', body: { name: v.querySelector('#akname').value, scope: v.querySelector('#akscope').value, page_ids } });
+      v.querySelector('#akout').innerHTML = `<div class="alert warn"><div class="small">Mã API "${esc(r.name)}" (chỉ hiện lần này):</div><code class="pre" id="akkey">${esc(r.key)}</code><div class="row"><button class="btn sm" id="akcopy">Sao chép mã</button><button class="btn ghost sm" id="akdone">Xong, tải lại danh sách</button></div></div>`;
+      v.querySelector('#akcopy').onclick = async () => { try { await navigator.clipboard.writeText(r.key); toast('Đã sao chép mã'); } catch { toast('Vui lòng chép tay'); } };
+      v.querySelector('#akdone').onclick = () => viewApi();
+    } catch (e) { toast(e.message); }
+  };
+  v.querySelectorAll('[data-akrev]').forEach((b) => (b.onclick = async () => {
+    if (!(await confirmBox('Thu hồi mã API?', 'Phần mềm hoặc đối tác dùng mã này sẽ không truy cập được nữa.', 'Thu hồi', true))) return;
+    try { await api(`/api/api-keys/${b.dataset.akrev}/revoke`, { method: 'POST' }); toast('Đã thu hồi mã'); viewApi(); } catch (e) { toast(e.message); }
   }));
 }
 
@@ -3074,6 +3146,7 @@ async function render() {
       case 'quy-dinh': return await viewRules();
       case 'nhan-vien': return me.role === 'owner' ? await viewUsers() : go('tong-quan');
       case 'nhat-ky': return me.role === 'owner' ? await viewAudit() : go('tong-quan');
+      case 'ket-noi-api': return me.role === 'owner' ? await viewApi() : go('tong-quan');
       case 'tai-khoan': return viewAccount();
       case 'dang-nhap': case 'doi-mat-khau': return go('tong-quan');
       default: return await viewHome();

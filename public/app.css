@@ -563,3 +563,9 @@ table.cards td { overflow-wrap: anywhere; }
 .ucost .tablewrap { overflow-x: auto; }
 .ucost th, .ucost td { padding: 6px 6px; }
 .ucost .row select { width: auto; }
+.akpages { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 2px 12px; }
+.pre { white-space: pre-wrap; word-break: break-all; }
+.codeblk { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 6px 0 10px; }
+.eng .engx td:first-child { font-style: normal; }
+.eng .engx { background: var(--bg); }
+.engi { padding: 4px 0; border-bottom: 1px solid var(--line); }

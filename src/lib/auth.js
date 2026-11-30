@@ -86,6 +86,8 @@ export function requireRole(user, ...roles) {
 
 // Danh sách id Fanpage người dùng được xem. Chủ hệ thống thấy tất cả.
 export async function allowedPageIds(env, user) {
+  // Mã API: chỉ các Fanpage đã tính sẵn khi xác thực mã (giao của quyền người tạo và giới hạn của mã).
+  if (Array.isArray(user.api_pages)) return user.api_pages;
   if (user.role === 'owner') {
     const { results } = await env.DB.prepare("SELECT id FROM social_pages WHERE status != 'disconnected'").all();
     return results.map((r) => r.id);

@@ -1054,6 +1054,72 @@ step('lịch đăng: gửi duyệt, từ chối, duyệt đăng ảnh, chọn Tr
   step('Cowork thiết kế hình: bật theo Trang, mã kết nối, nhận việc, tải hình, giao, gắn vào bài, thêm phương án, connector MCP, đúng quyền');
 }
 
+// 10f3. API mở và MCP: mã API chỉ đọc / ghi, giới hạn Fanpage, bài tạo qua API luôn chờ duyệt, thu hồi mã
+{
+  const mgr = new Client();
+  await mgr.req('/api/auth/login', { method: 'POST', body: { email: 'quanly-ai@example.test', password: 'QuanLy-AI-2026' } });
+  const ax = (key, path, body, method) => fetch(`${BASE}${path}`, { method: method || (body ? 'POST' : 'GET'), headers: { ...(key ? { authorization: `Bearer ${key}` } : {}), ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined }).then(async (x) => ({ status: x.status, data: x.status === 202 ? null : await x.json() }));
+  assert.equal((await mgr.req('/api/api-keys', { method: 'POST', body: { name: 'x' } })).status, 403, 'chỉ Chủ hệ thống tạo mã API');
+  assert.equal((await owner.req('/api/api-keys', { method: 'POST', body: { name: '' } })).status, 400, 'cần tên mã');
+  r = await owner.req('/api/api-keys', { method: 'POST', body: { name: 'Đối tác đọc', scope: 'api_read', page_ids: ['111'] } });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  const rk = r.data.key;
+  assert.match(rk, /^fbk_/);
+  r = await owner.req('/api/api-keys', { method: 'POST', body: { name: 'n8n ghi', scope: 'api_write' } });
+  const wk = r.data.key, wid = r.data.id;
+  r = await owner.req('/api/api-keys');
+  assert.equal(r.data.items.length, 2);
+  assert.deepEqual(r.data.items.find((k) => k.name === 'Đối tác đọc').page_ids, ['111']);
+  assert.ok(!(await owner.req('/api/cowork-keys')).data.items.some((k) => k.name === 'n8n ghi'), 'mã API không lẫn vào mã Cowork');
+
+  assert.equal((await ax(null, '/api/v1/pages')).status, 401, 'thiếu mã');
+  assert.equal((await ax('fbk_saisaisaisaisaisaisaisaisai', '/api/v1/pages')).status, 401, 'mã sai');
+  assert.equal((await ax(rk, '/api/assistant?page_id=111')).status, 401, 'mã API không mở API khác');
+  assert.equal((await owner.req('/api/v1/pages')).status, 401, 'cookie không mở API mở');
+  r = await ax(rk, '/api/v1/pages');
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.deepEqual(r.data.pages.map((p) => p.id), ['111'], 'mã giới hạn Fanpage');
+  assert.equal((await ax(rk, '/api/v1/posts?page_id=222')).status, 404, 'không xem Trang ngoài phạm vi mã');
+  r = await ax(rk, '/api/v1/posts?page_id=111&limit=5');
+  assert.equal(r.status, 200);
+  assert.ok(r.data.posts.length <= 5 && r.data.posts.every((p) => p.page_id === '111'));
+  assert.equal((await ax(rk, '/api/v1/topics?page_id=111')).status, 200);
+  assert.equal((await ax(rk, '/api/v1/knowledge?page_id=111')).status, 200);
+  assert.equal((await ax(rk, '/api/v1/posts', { page_id: '111', message: 'Bài thử từ API chỉ đọc' })).status, 403, 'mã chỉ đọc không tạo bài');
+
+  r = await ax(wk, '/api/v1/posts', { page_id: '222', message: 'Bài thử tạo qua API mở cho Fanpage B', action: 'publish' });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  assert.equal(r.data.posts[0].status, 'pending', 'bài qua API luôn chờ duyệt, không đăng ngay');
+  const apid = r.data.posts[0].id;
+  r = await ax(wk, `/api/v1/posts/${apid}`);
+  assert.equal(r.data.post.message, 'Bài thử tạo qua API mở cho Fanpage B');
+  assert.equal((await ax(rk, `/api/v1/posts/${apid}`)).status, 404, 'mã đọc Trang A không xem bài Trang B');
+  r = await ax(wk, '/api/v1/knowledge', { page_id: '222', title: 'Tài liệu từ API', body: 'Nội dung tài liệu thử gửi qua API mở, đủ dài để lưu.' });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+
+  // MCP (Streamable HTTP, JSON-RPC)
+  r = await ax(rk, '/api/mcp', { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'thu', version: '1' } } });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.result.protocolVersion, '2025-06-18');
+  assert.equal((await ax(rk, '/api/mcp', { jsonrpc: '2.0', method: 'notifications/initialized' })).status, 202);
+  r = await ax(rk, '/api/mcp', { jsonrpc: '2.0', id: 2, method: 'tools/list' });
+  assert.ok(r.data.result.tools.some((t) => t.name === 'list_posts') && !r.data.result.tools.some((t) => t.name === 'create_post'), 'mã chỉ đọc không thấy công cụ ghi');
+  r = await ax(rk, '/api/mcp', { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'create_post', arguments: { page_id: '111', message: 'Thử ghi bằng mã đọc' } } });
+  assert.equal(r.data.result.isError, true);
+  r = await ax(wk, '/api/mcp', { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'create_post', arguments: { page_id: '111', message: 'Bài thử tạo qua MCP cho Fanpage A' } } });
+  assert.equal(r.data.result.structuredContent.posts[0].status, 'pending', JSON.stringify(r.data));
+  r = await ax(wk, '/api/mcp', { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'list_pages', arguments: {} } });
+  assert.ok(['111', '222'].every((id) => r.data.result.structuredContent.pages.some((p) => p.id === id)), 'mã không giới hạn thấy mọi Fanpage');
+  assert.equal((await ax(wk, '/api/mcp', { jsonrpc: '2.0', id: 6, method: 'khong/co' })).data.error.code, -32601);
+  assert.equal((await fetch(`${BASE}/api/mcp`)).status, 405);
+
+  r = await owner.req('/api/audit?action=api_post_created');
+  assert.equal(r.status, 200);
+  assert.equal((await owner.req(`/api/api-keys/${wid}/revoke`, { method: 'POST' })).status, 200);
+  assert.equal((await ax(wk, '/api/v1/pages')).status, 401, 'mã đã thu hồi');
+  step('API mở và MCP: mã chỉ đọc, mã ghi, giới hạn Fanpage, bài qua API chờ duyệt, MCP initialize, tools, thu hồi mã, đúng quyền');
+}
+
 // 10g. Kho ảnh, video theo Fanpage; chọn model Claude; tương tác 7/15/30 ngày; cân chỉnh tỷ trọng; thay bộ mẫu
 {
   const up = (who, q) => fetch(`${BASE}/api/media?${new URLSearchParams(q)}`, { method: 'POST', headers: { cookie: who.cookie, origin: BASE, 'content-type': 'image/png' }, body: png }).then(async (x) => ({ status: x.status, data: await x.json() }));
@@ -1099,6 +1165,14 @@ step('lịch đăng: gửi duyệt, từ chối, duyệt đăng ảnh, chọn Tr
   assert.deepEqual(r.data.engagement.windows.map((w) => w.days), [7, 15, 30], JSON.stringify(r.data.engagement));
   assert.ok(r.data.engagement.windows[2].posts >= 1, 'đọc được bài 30 ngày');
   assert.ok(r.data.engagement.top.length >= 1);
+  // Phân loại từng bài: gắn chủ đề, đoán theo từ khóa, chia sẻ tin báo, khác (đăng thẳng trên Facebook hay soạn trên hệ thống), đổi ảnh (không tính)
+  const eg = r.data.engagement;
+  assert.ok(eg.extra && Array.isArray(eg.items), JSON.stringify(eg));
+  assert.equal(eg.items.length, eg.total);
+  assert.ok(eg.items.every((p) => ['topic', 'guess', 'share', 'other', 'profile'].includes(p.cls)), JSON.stringify(eg.items));
+  const nTopic = eg.topics.reduce((x, t) => x + t.posts, 0);
+  assert.equal(nTopic + eg.extra.share.posts + eg.extra.other.posts + eg.extra.profile, eg.total, 'mỗi bài thuộc đúng một nhóm');
+  assert.equal(eg.evaluated, eg.total - eg.extra.profile);
   // Đề xuất cân chỉnh tỷ trọng: chấp nhận thì đổi tỷ trọng chủ đề cha
   const tops = (await owner.req('/api/topics?page_id=111')).data.topics;
   const shares = tops.map((t, i) => ({ topic_id: t.id, share: i === 0 ? t.share + 5 : i === 1 ? t.share - 5 : t.share, title: t.title, old: t.share }));
@@ -1259,7 +1333,7 @@ for (const [label, viewport] of [['may-tinh', { width: 1366, height: 860 }], ['d
   await page.fill('#password', NEW_ADMIN_PW);
   await page.click('button.btn');
   await page.waitForSelector('.stat');
-  for (const route of ['tong-quan', 'hop-thu', 'lich-dang', 'quy-dinh', 'fanpage', 'bai-dang', 'bao-cao', 'quang-cao', 'nguon-noi-dung', 'video-tham-khao', 'doi-thu', 'chu-de', 'tro-ly', 'kho-media', 'anh-thanh-prompt', 'nhan-vien', 'nhat-ky', 'tai-khoan']) {
+  for (const route of ['tong-quan', 'hop-thu', 'lich-dang', 'quy-dinh', 'fanpage', 'bai-dang', 'bao-cao', 'quang-cao', 'nguon-noi-dung', 'video-tham-khao', 'doi-thu', 'chu-de', 'tro-ly', 'kho-media', 'anh-thanh-prompt', 'nhan-vien', 'nhat-ky', 'ket-noi-api', 'tai-khoan']) {
     await page.goto(`${BASE}/#/${route}`);
     await page.waitForTimeout(['bai-dang', 'lich-dang', 'quang-cao', 'bao-cao', 'nguon-noi-dung', 'video-tham-khao', 'doi-thu', 'chu-de', 'tro-ly', 'kho-media'].includes(route) ? 1200 : 500);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
