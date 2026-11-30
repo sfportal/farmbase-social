@@ -20,9 +20,11 @@ import * as assistant from './routes/assistant.js';
 import * as competitors from './routes/competitors.js';
 import * as videos from './routes/videos.js';
 import * as cowork from './routes/cowork.js';
+import * as openapi from './routes/openapi.js';
 
 // [method, mẫu đường dẫn, hàm, tùy chọn]
 // machine: Cowork (Claude Desktop) gọi bằng mã kết nối Bearer, không cookie nên không cần kiểm tra cùng nguồn; mã kết nối chỉ mở được các API này ·
+// api: hệ thống bên ngoài gọi bằng mã API Bearer (read: chỉ đọc, write: cần mã quyền ghi), không cookie ·
 // public: không cần đăng nhập · external: yêu cầu từ máy chủ khác (Facebook), bỏ kiểm tra cùng nguồn vì đã kiểm tra chữ ký · allowMustChange: dùng được khi chưa đổi mật khẩu lần đầu · nav: điều hướng trình duyệt (lỗi thì chuyển trang)
 const ROUTES = [
   ['GET', '/api/health', () => json({ ok: true, service: 'farmbase-social' }), { public: true }],
@@ -100,6 +102,19 @@ const ROUTES = [
   ['POST', '/api/cowork/jobs/:id/files', cowork.coworkUpload, { machine: true }],
   ['POST', '/api/cowork/jobs/:id/submit', cowork.coworkSubmit, { machine: true }],
   ['POST', '/api/cowork/jobs/:id/release', cowork.coworkRelease, { machine: true }],
+  // API mở và MCP cho hệ thống bên ngoài: mã API Bearer fbk_..., chỉ mở các đường dẫn này.
+  ['GET', '/api/v1/pages', openapi.v1Pages, { api: 'read' }],
+  ['GET', '/api/v1/posts', openapi.v1Posts, { api: 'read' }],
+  ['GET', '/api/v1/posts/:id', openapi.v1Post, { api: 'read' }],
+  ['POST', '/api/v1/posts', openapi.v1CreatePost, { api: 'write' }],
+  ['GET', '/api/v1/topics', openapi.v1Topics, { api: 'read' }],
+  ['GET', '/api/v1/knowledge', openapi.v1Knowledge, { api: 'read' }],
+  ['POST', '/api/v1/knowledge', openapi.v1AddKnowledge, { api: 'write' }],
+  ['POST', '/api/mcp', openapi.mcp, { api: 'read' }],
+  ['GET', '/api/mcp', openapi.mcpGet, { public: true }],
+  ['GET', '/api/api-keys', openapi.listApiKeys],
+  ['POST', '/api/api-keys', openapi.createApiKey],
+  ['POST', '/api/api-keys/:id/revoke', openapi.revokeApiKey],
   ['GET', '/api/cowork-keys', cowork.listKeys],
   ['POST', '/api/cowork-keys', cowork.createKey],
   ['POST', '/api/cowork-keys/:id/revoke', cowork.revokeKey],
@@ -176,6 +191,7 @@ async function handleApi(request, env) {
   if (!found) throw new HttpError(404, 'Không tìm thấy', 'not_found');
   const { handler, opts, params } = found;
 
+  if (opts.api) return handler(request, env, await openapi.apiUser(env, request, opts.api), ...params);
   if (opts.machine) return handler(request, env, await cowork.machineUser(env, request), ...params);
   if (request.method !== 'GET' && !opts.external && !sameOrigin(request)) {
     throw new HttpError(403, 'Yêu cầu không hợp lệ', 'bad_origin');
