@@ -52,28 +52,60 @@ export function costPerPost(write, fast) {
   return (4000 * pw[0] + 2000 * pw[1] + 1500 * pf[0] + 800 * pf[1]) / 1e6;
 }
 
-// Cộng dồn số token đã dùng theo tháng (giờ Việt Nam), để hiện chi phí ước tính.
-async function recordUsage(env, model, usage) {
-  if (!env.DB || !usage) return;
-  const month = new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 7);
-  const key = `ai_usage:${month}`;
+// Ngày theo giờ Việt Nam (YYYY-MM-DD).
+export const vnDay = (ms = Date.now()) => new Date(ms + 7 * 3600e3).toISOString().slice(0, 10);
+
+// Chi phí (USD) của một lần gọi Claude theo bảng giá tham khảo; phần đọc cache tính 1/10 giá vào.
+export function callCost(model, usage) {
+  if (!usage) return 0;
+  const p = PRICES[model] || [2, 10];
+  return (((usage.input_tokens || 0) + (usage.cache_creation_input_tokens || 0)) * p[0] + (usage.cache_read_input_tokens || 0) * p[0] * 0.1 + (usage.output_tokens || 0) * p[1]) / 1e6;
+}
+
+async function upsertSetting(env, key, fn) {
+  const row = await env.DB.prepare('SELECT value FROM social_settings WHERE key = ?').bind(key).first();
+  let u = {};
+  try { u = JSON.parse(row?.value || '{}') || {}; } catch { u = {}; }
+  fn(u);
+  await env.DB.prepare('INSERT INTO social_settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at')
+    .bind(key, JSON.stringify(u), Math.floor(Date.now() / 1000)).run();
+}
+
+// Ghi nhận một lần gọi AI:
+//  - 'ai_usage:YYYY-MM': số token theo model trong tháng (Claude), để tính tổng chi phí tháng.
+//  - 'ai_usage_d:YYYY-MM-DD': số lượt và chi phí theo tác vụ trong ngày (cả Workers AI miễn phí), để xem chi phí mỗi ngày, mỗi tác vụ.
+// model = 'workers' cho Workers AI (không tốn phí).
+export async function recordUsage(env, model, usage, task = 'write') {
+  if (!env.DB) return;
+  const day = vnDay();
   try {
-    const row = await env.DB.prepare('SELECT value FROM social_settings WHERE key = ?').bind(key).first();
-    let u = {};
-    try { u = JSON.parse(row?.value || '{}'); } catch { u = {}; }
-    const m = u[model] || { in: 0, out: 0, cache: 0, calls: 0 };
-    m.in += (usage.input_tokens || 0) + (usage.cache_creation_input_tokens || 0);
-    m.cache += usage.cache_read_input_tokens || 0;
-    m.out += usage.output_tokens || 0;
-    m.calls += 1;
-    u[model] = m;
-    await env.DB.prepare('INSERT INTO social_settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at')
-      .bind(key, JSON.stringify(u), Math.floor(Date.now() / 1000)).run();
+    if (usage && model !== 'workers') {
+      await upsertSetting(env, `ai_usage:${day.slice(0, 7)}`, (u) => {
+        const m = u[model] || { in: 0, out: 0, cache: 0, calls: 0 };
+        m.in += (usage.input_tokens || 0) + (usage.cache_creation_input_tokens || 0);
+        m.cache += usage.cache_read_input_tokens || 0;
+        m.out += usage.output_tokens || 0;
+        m.calls += 1;
+        u[model] = m;
+      });
+    }
+    const usd = model === 'workers' ? 0 : callCost(model, usage);
+    await upsertSetting(env, `ai_usage_d:${day}`, (u) => {
+      const k = String(task || 'write').slice(0, 30);
+      const t = u[k] || { n: 0, usd: 0, free: 0, m: '' };
+      t.n += 1;
+      t.usd = Math.round((t.usd + usd) * 1e6) / 1e6;
+      if (model === 'workers') t.free += 1;
+      else t.m = model;
+      u[k] = t;
+    });
   } catch (e) { console.error('usage', e?.message); }
 }
 
-export async function generate(env, { system, prompt, maxTokens = 1200, tier = 'write' }) {
+export async function generate(env, { system, prompt, maxTokens = 1200, tier = 'write', task }) {
   let provider = aiProvider(env);
+  // Tác vụ để thống kê chi phí: lấy từ nhãn [VIEC:...] trong prompt, không có thì là viết bài.
+  task = task || (String(prompt).match(/\[VIEC:(\w+)\]/) || [])[1] || 'write';
   // Tầng 'cheap' (đọc, lọc tin hằng ngày): Claude điều phối nhưng giao cho Workers AI miễn phí để tiết kiệm.
   if (tier === 'cheap') {
     if (provider === 'claude' && env.AI && (await claudeModels(env)).cheap === 'workers') provider = 'workers';
@@ -82,6 +114,7 @@ export async function generate(env, { system, prompt, maxTokens = 1200, tier = '
   if (!provider) throw new HttpError(503, 'Chưa cài AI cho hệ thống', 'no_ai');
   try {
     if (provider === 'fake') {
+      await recordUsage(env, 'workers', null, task); // chạy thử: ghi như lượt miễn phí để kiểm tra thống kê
       // Chạy thử trên máy: AI_FAKE_JSON trả lời các yêu cầu cần JSON (kế hoạch, bài trợ lý, kiểm tra).
       if (env.AI_FAKE_JSON && /JSON/.test(prompt)) return { text: fakeJson(prompt), provider };
       return { text: `${env.AI_FAKE_REPLY}`, provider };
@@ -98,7 +131,7 @@ export async function generate(env, { system, prompt, maxTokens = 1200, tier = '
         output_config: { effort: tier === 'fast' ? 'low' : 'medium' },
         messages: [{ role: 'user', content: prompt }],
       });
-      await recordUsage(env, model, res.usage);
+      await recordUsage(env, model, res.usage, task);
       const text = res.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n');
       return { text, provider };
     }
@@ -115,6 +148,7 @@ export async function generate(env, { system, prompt, maxTokens = 1200, tier = '
     }
     const out = await env.AI.run(WORKERS_MODEL, { messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }], max_tokens: maxTokens, temperature: 0.7 });
     // Workers AI có lúc trả sẵn đối tượng JSON thay vì chuỗi.
+    await recordUsage(env, 'workers', null, task);
     const resp = out?.response;
     return { text: resp && typeof resp === 'object' ? JSON.stringify(resp) : resp || '', provider };
   } catch (e) {

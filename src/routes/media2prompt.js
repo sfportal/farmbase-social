@@ -7,7 +7,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { HttpError, json, readJson, now } from '../lib/http.js';
 import { requireRole } from '../lib/auth.js';
 import { audit } from '../lib/audit.js';
-import { aiProvider, parseJson, PROVIDER_LABELS, claudeModels } from '../lib/ai.js';
+import { aiProvider, parseJson, PROVIDER_LABELS, claudeModels, recordUsage } from '../lib/ai.js';
 import { getSetting, putSetting, promptLibrary, pickMediaTemplates, ruleCheck } from './assistant.js';
 
 const VISION_MODEL = '@cf/meta/llama-4-scout-17b-16e-instruct';
@@ -71,12 +71,14 @@ async function askVision(env, imgs, text, engine) {
         model, max_tokens: 3000, system: SYSTEM,
         messages: [{ role: 'user', content: [...imgs.map((i) => ({ type: 'image', source: { type: 'base64', media_type: i.type, data: i.data } })), { type: 'text', text }] }],
       });
+      await recordUsage(env, model, res.usage, 'vision');
       return { provider, text: res.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n') };
     }
     const out = await env.AI.run(VISION_MODEL, {
       messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: [...imgs.map((i) => ({ type: 'image_url', image_url: { url: `data:${i.type};base64,${i.data}` } })), { type: 'text', text }] }],
       max_tokens: 2500, temperature: 0.4,
     });
+    await recordUsage(env, 'workers', null, 'vision');
     const r = out?.response;
     return { provider: 'workers', text: r && typeof r === 'object' ? JSON.stringify(r) : r || '' };
   } catch (e) {

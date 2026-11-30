@@ -2461,6 +2461,42 @@ function renderBrief(box, d) {
 
 // ---------- Trợ lý AI: kế hoạch tuần, bài cho ngày mai, tự kiểm tra, góp ý ----------
 const DSTATUS = { pending: ['Chờ duyệt', 'warn'], draft: ['Nháp', 'off'], scheduled: ['Đã hẹn giờ', 'ok'], published: ['Đã đăng', 'ok'], rejected: ['Từ chối', 'err'], failed: ['Lỗi', 'err'] };
+// Chi phí AI theo ngày và theo tác vụ (số liệu ghi từng lần gọi AI).
+const AI_TASKS = {
+  draft: 'Soạn bài trợ lý (các phương án)', share: 'Bài chia sẻ tin báo', plan: 'Lập kế hoạch tuần', check: 'Tự kiểm tra bài',
+  revise: 'Viết lại theo góp ý', digest: 'Đọc, tóm tắt tin báo hằng ngày', suggest: 'Đề xuất cân chỉnh chủ đề', prompts: 'Đề xuất prompt mới',
+  media: 'Tạo prompt hình ảnh, video', summary: 'Tóm tắt tài liệu kho kiến thức', write: 'AI viết bài (Soạn bài, Nguồn nội dung)',
+  vision: 'Ảnh, video thành prompt', cmp_item: 'Phân tích tin đối thủ', cmp_report: 'Báo cáo tổng hợp đối thủ',
+};
+const usdTxt = (n) => (n ? `${n.toLocaleString('vi-VN', { maximumFractionDigits: n < 0.01 ? 4 : 3 })} USD` : '0 USD');
+function usageTables(usage, choices, period) {
+  const days = usage.days || [];
+  if (!days.length) return '<div class="muted small">Chưa có số liệu theo ngày. Hệ thống ghi chi phí theo ngày và theo tác vụ từ lần gọi AI tiếp theo.</div>';
+  const today = days[0].date === new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10) ? days[0] : null;
+  const month = usage.month;
+  const inMonth = days.filter((d) => d.date.startsWith(month));
+  const pick = period === 'today' ? (today ? [today] : []) : period === '7' ? days.slice(0, 7) : inMonth;
+  const agg = {};
+  for (const d of pick) for (const [k, t] of Object.entries(d.tasks)) {
+    const a = agg[k] || (agg[k] = { n: 0, usd: 0, free: 0, m: '' });
+    a.n += t.n || 0; a.usd += t.usd || 0; a.free += t.free || 0; if (t.m) a.m = t.m;
+  }
+  const rows = Object.entries(agg).sort((a, b) => b[1].usd - a[1].usd || b[1].n - a[1].n);
+  const avg = inMonth.length ? inMonth.reduce((x, d) => x + d.usd, 0) / inMonth.length : 0;
+  const model = (a) => (a.m ? MODEL_NAME(a.m, choices) : '') + (a.free ? `${a.m ? ', ' : ''}Workers AI miễn phí ${a.free} lượt` : '');
+  return `<div class="ucost">
+    <div class="ustat"><div><span class="muted small">Hôm nay</span><b>${usdTxt(today?.usd || 0)}</b><span class="muted small">${today?.calls || 0} lượt gọi</span></div>
+      <div><span class="muted small">Trung bình mỗi ngày</span><b>${usdTxt(Math.round(avg * 1e4) / 1e4)}</b><span class="muted small">${inMonth.length} ngày có số liệu</span></div></div>
+    <div class="row"><b class="grow small">Theo tác vụ</b><select id="uper" class="sm" aria-label="Khoảng thời gian">
+      <option value="today" ${period === 'today' ? 'selected' : ''}>Hôm nay</option><option value="7" ${period === '7' ? 'selected' : ''}>7 ngày gần nhất</option><option value="month" ${period === 'month' ? 'selected' : ''}>Tháng này</option></select></div>
+    ${rows.length ? `<div class="tablewrap"><table class="small"><thead><tr><th>Tác vụ</th><th>Lượt</th><th>Chi phí</th><th>TB mỗi lượt</th></tr></thead><tbody>
+      ${rows.map(([k, a]) => `<tr><td>${esc(AI_TASKS[k] || k)}<div class="muted">${esc(model(a))}</div></td><td>${a.n}</td><td>${a.usd ? usdTxt(Math.round(a.usd * 1e4) / 1e4) : 'Miễn phí'}</td><td>${a.usd ? usdTxt(Math.round((a.usd / Math.max(1, a.n - a.free)) * 1e4) / 1e4) : '–'}</td></tr>`).join('')}
+    </tbody></table></div>` : '<div class="muted small">Chưa có lượt gọi AI trong khoảng này.</div>'}
+    <details><summary class="small">Chi phí từng ngày</summary><div class="tablewrap"><table class="small"><thead><tr><th>Ngày</th><th>Lượt</th><th>Chi phí</th></tr></thead><tbody>
+      ${days.map((d) => `<tr><td>${esc(d.date.slice(8))}/${esc(d.date.slice(5, 7))}</td><td>${d.calls}${d.free ? ` <span class="muted">(${d.free} miễn phí)</span>` : ''}</td><td>${usdTxt(d.usd)}</td></tr>`).join('')}
+    </tbody></table></div></details>
+    <div class="muted small">Chi phí ước tính theo bảng giá tham khảo của Anthropic; số thật xem ở trang thanh toán Claude Console. TB mỗi lượt chỉ tính lượt dùng Claude.</div></div>`;
+}
 const MODEL_NAME = (id, choices) => choices.find((c) => c.id === id)?.name || id;
 function modelBox(a) {
   const ch = a.model_choices || [];
@@ -2690,6 +2726,7 @@ async function viewAssistant() {
       <div>AI đang dùng: <b>${esc(a.provider || 'chưa cài')}</b></div>
       ${a.models ? modelBox(a) : `<div class="muted small">${me.role === 'owner' ? 'Để dùng Claude: thêm biến bí mật ANTHROPIC_API_KEY trong Cloudflare (Worker farmbase-social, Settings, Variables and Secrets). Chưa có thì hệ thống dùng Workers AI miễn phí.' : ''}</div>`}
       <div class="stat"><span class="n">${usage.usd ? `~${usage.usd.toLocaleString('vi-VN')} USD` : '0 USD'}</span> <span class="muted small">ước tính tháng này${usage.rows.length ? ` · ${usage.rows.reduce((x, r) => x + r.calls, 0)} lượt gọi` : ''}</span></div>
+      <div id="ucost">${usageTables(usage, a.model_choices || [], 'month')}</div>
       <div class="muted small">Claude điều phối: Sonnet viết bài và prompt hình, Haiku tự kiểm tra; Workers AI miễn phí đọc tin báo hằng ngày. AI chỉ đọc bản tóm tắt chủ đề và kiến thức; phần hướng dẫn cố định được cache; mỗi Trang 1 lần lập kế hoạch mỗi tuần.</div></div></div>
     ${keysHtml}
     ${engagementHtml(a)}
@@ -2698,6 +2735,8 @@ async function viewAssistant() {
     ${promptsHtml(a)}
     <h2 class="sec">Kế hoạch tuần</h2>${plansHtml}`;
   bindPrompts(v, lib);
+  const ubind = () => v.querySelector('#uper')?.addEventListener('change', (e) => { v.querySelector('#ucost').innerHTML = usageTables(usage, a.model_choices || [], e.target.value); ubind(); });
+  ubind();
   bindDesign(v, viewAssistant);
   bindCoworkKeys(v, viewAssistant);
   v.dataset.view = 'tro-ly';

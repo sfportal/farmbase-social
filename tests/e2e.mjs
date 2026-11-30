@@ -922,6 +922,10 @@ step('lịch đăng: gửi duyệt, từ chối, duyệt đăng ảnh, chọn Tr
   assert.equal(r.status, 200, JSON.stringify(r.data));
   r = await owner.req('/api/assistant?page_id=111');
   assert.ok(!r.data.drafts.some((x) => [draft.id, draftB.id].includes(x.id)), 'trang Trợ lý AI chỉ hiện bài chưa duyệt');
+  // Chi phí AI theo ngày và tác vụ: mỗi lần gọi AI được ghi theo nhãn tác vụ
+  const uDay = r.data.usage.days?.[0];
+  assert.ok(uDay && uDay.calls > 0 && uDay.tasks.plan && uDay.tasks.draft, JSON.stringify(r.data.usage.days?.[0]));
+  assert.equal(uDay.usd, 0, 'chạy thử không tốn phí');
   r = await owner.req('/api/assistant/history?page_id=111');
   assert.equal(r.status, 200, JSON.stringify(r.data));
   const bNow = r.data.items.find((x) => x.id === draftB.id);
