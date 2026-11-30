@@ -1121,6 +1121,28 @@ step('lịch đăng: gửi duyệt, từ chối, duyệt đăng ảnh, chọn Tr
   step('API mở và MCP: mã chỉ đọc, mã ghi, giới hạn Fanpage, bài qua API chờ duyệt, MCP initialize, tools, thu hồi mã, đúng quyền');
 }
 
+// 10f4. Liên kết đã có bài ở Fanpage nào; gợi ý giờ đăng còn trống 5 ngày tới
+{
+  r = await owner.req('/api/content', { method: 'POST', body: { page_ids: ['111'], message: 'Bài thử chia sẻ tin.\n\nNguồn: Báo Thử - https://example.test/tin-chia-se-a/', action: 'draft' } });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  r = await owner.req('/api/content/shared');
+  assert.equal(r.status, 200);
+  const sh = r.data.items['https://example.test/tin-chia-se-a'];
+  assert.ok(sh && sh[0].page_id === '111' && sh[0].page_name, JSON.stringify(r.data.items));
+  r = await owner.req('/api/content/free-slots?page_ids=111&days=5&n=3');
+  assert.equal(r.status, 200);
+  assert.equal(r.data.slots.length, 3, JSON.stringify(r.data));
+  const nowT = Math.floor(Date.now() / 1000);
+  assert.ok(r.data.slots.every((x) => x.at > nowT + 1500 && x.at <= nowT + 5 * 86400 + 60), JSON.stringify(r.data.slots));
+  const first = r.data.slots[0].at;
+  r = await owner.req('/api/content', { method: 'POST', body: { page_ids: ['111'], message: 'Bài thử chiếm khung giờ trống đầu tiên', scheduled_at: first, action: 'draft' } });
+  assert.equal(r.status, 201);
+  r = await owner.req('/api/content/free-slots?page_ids=111&days=5&n=3');
+  assert.ok(!r.data.slots.some((x) => Math.abs(x.at - first) < 90 * 60), 'khung đã có bài không còn gợi ý');
+  assert.deepEqual((await owner.req('/api/content/free-slots?page_ids=khong-co')).data.slots, []);
+  step('liên kết đã có bài ở Fanpage nào, gợi ý 3 khung giờ còn trống trong 5 ngày tới');
+}
+
 // 10g. Kho ảnh, video theo Fanpage; chọn model Claude; tương tác 7/15/30 ngày; cân chỉnh tỷ trọng; thay bộ mẫu
 {
   const up = (who, q) => fetch(`${BASE}/api/media?${new URLSearchParams(q)}`, { method: 'POST', headers: { cookie: who.cookie, origin: BASE, 'content-type': 'image/png' }, body: png }).then(async (x) => ({ status: x.status, data: await x.json() }));

@@ -831,6 +831,7 @@ function bindCalFilter() {
     redraw();
   };
 }
+const slotLabel = (t) => { const d = new Date(t * 1000); return `${['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'][d.getDay()]} ${pad2(d.getDate())}/${pad2(d.getMonth() + 1)} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
 const toLocalInput = (t) => { if (!t) return ''; const d = new Date(t * 1000); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
 const dayKey = (t) => new Date(t * 1000).toLocaleDateString('vi-VN', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' });
 
@@ -898,6 +899,7 @@ function contentForm(pages, item, perms, pre) {
       </details>
       <label for="img">Hoặc địa chỉ ảnh có sẵn (không bắt buộc)</label><input id="img" type="url" placeholder="https://… .jpg" value="${esc(v.image_url || '')}">
       <label for="when">Thời gian đăng</label><input id="when" type="datetime-local" value="${toLocalInput(item?.scheduled_at)}">
+      <div id="slots" class="slots"></div>
       <div class="muted small">${editing && item.status === 'scheduled' ? 'Bài đang hẹn giờ trên Facebook: khi lưu, lịch cũ được thay bằng nội dung và giờ mới. Giờ đăng cách hiện tại ít nhất 10 phút.' : 'Để trống: đăng ngay khi duyệt. Hẹn giờ: cách hiện tại ít nhất 10 phút, tối đa 30 ngày; Facebook tự đăng đúng giờ.'}</div>
       <div id="fmsg"></div>
       <div class="actions"><button type="button" class="btn ghost" data-close>Hủy</button>${editing && !perms.can_approve ? '' : ''}${btns}</div>
@@ -969,6 +971,20 @@ function openContentForm(pages, item, perms, pre) {
       mmsg.innerHTML = '';
     };
     const pickedPages = () => (item ? [item.page_id] : [...f.querySelectorAll('input[name=pg]:checked')].map((i) => i.value));
+    // Gợi ý 3 khung giờ còn trống trong 5 ngày tới cho các Trang đang chọn (bấm để điền vào Thời gian đăng).
+    const slotBox = m.querySelector('#slots');
+    const loadSlots = async () => {
+      const ids = pickedPages();
+      if (!slotBox) return;
+      if (!ids.length) { slotBox.innerHTML = ''; return; }
+      try {
+        const d = await api(`/api/content/free-slots?page_ids=${encodeURIComponent(ids.join(','))}&days=5&n=3`, { quiet: true });
+        slotBox.innerHTML = d.slots.length ? `<span class="muted small">Giờ còn trống (5 ngày tới):</span> ${d.slots.map((x) => `<button type="button" class="chip${x.preferred ? ' on' : ''}" data-slot="${x.at}" title="${x.preferred ? 'Giờ đăng gợi ý của Trang' : 'Khung giờ phổ biến'}">${esc(slotLabel(x.at))}</button>`).join(' ')}` : '<span class="muted small">5 ngày tới chưa còn khung giờ trống.</span>';
+        slotBox.querySelectorAll('[data-slot]').forEach((b) => (b.onclick = () => { f.when.value = toLocalInput(Number(b.dataset.slot)); f.when.dispatchEvent(new Event('change')); }));
+      } catch { slotBox.innerHTML = ''; }
+    };
+    f.querySelectorAll('input[name=pg]').forEach((c) => c.addEventListener('change', loadSlots));
+    loadSlots();
     const mlib = m.querySelector('#mlib');
     if (mlib) mlib.onclick = () => {
       const pid = pickedPages()[0];
@@ -1613,9 +1629,18 @@ async function loadSourceItems(pages, sources) {
     const seen = new Set();
     srcCache = { key, items: items.filter((it) => (seen.has(it.url) ? false : seen.add(it.url))), errors };
   }
+  await loadShared();
   renderSourceItems(pages);
 }
 
+// Liên kết đã có bài ở Fanpage nào (chia sẻ hoặc AI viết lại có "Nguồn:"), để không đăng trùng.
+let srcShared = { at: 0, items: {} };
+const POST_ST = { published: 'Đã đăng', scheduled: 'Hẹn', pending: 'Chờ duyệt', draft: 'Nháp', failed: 'Lỗi' };
+const normUrl = (u) => String(u || '').trim().replace(/[.,;!?]+$/, '').replace(/#.*$/, '').replace(/\/+$/, '').replace(/^http:/, 'https:').toLowerCase();
+async function loadShared(force) {
+  if (!force && Date.now() - srcShared.at < 60000) return;
+  try { srcShared = { at: Date.now(), items: (await api('/api/content/shared', { quiet: true })).items }; } catch { /* bỏ qua */ }
+}
 function renderSourceItems(pages) {
   const box = document.getElementById('sitems');
   if (!box) return;
@@ -1626,16 +1651,19 @@ function renderSourceItems(pages) {
   const err = srcCache.errors.length ? `<div class="alert err small">Không đọc được: ${srcCache.errors.map(esc).join('; ')}</div>` : '';
   const head = kws.length ? `<div class="muted small srccount">Có <b>${items.length}</b> bài khớp từ khóa (${kws.length > 1 ? 'chứa một trong các từ' : 'chứa từ'} đã nhập), trong ${srcCache.items.length} bài mới nhất.</div>` : '';
   if (!items.length) { box.innerHTML = `${err}${head}<div class="card"><p class="muted" style="margin:0">${kws.length ? 'Chưa có bài nào khớp từ khóa. Quý khách thử từ khóa khác hoặc chọn "Tất cả nguồn".' : 'Chưa có nội dung phù hợp.'}</p></div>`; return; }
-  box.innerHTML = `${err}${head}<div class="srcgrid">${items.map((it, i) => `<article class="srcitem">
+  const posted = (it) => (srcShared.items[normUrl(it.url)] || []);
+  box.innerHTML = `${err}${head}<div class="srcgrid">${items.map((it, i) => `<article class="srcitem${posted(it).length ? ' posted' : ''}">
       ${it.image ? `<img src="${esc(it.image)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '<div class="noimg"></div>'}
       <div class="sbody"><div class="muted small"><span class="tag">${SRC_TYPE[it.type] || 'Bài viết'}</span> ${it.date ? fmtTime(it.date) : ''}</div>${many || it.publisher ? `<div class="muted small">${esc([it.publisher, many ? it.src : ''].filter(Boolean).join(' · '))}</div>` : ''}
-        <h3>${esc(it.title)}</h3><p class="muted small">${esc(it.summary || '')}</p></div>
+        <h3>${esc(it.title)}</h3><p class="muted small">${esc(it.summary || '')}</p>
+        ${posted(it).length ? `<div class="sposted small">✓ Đã có bài: ${posted(it).map((x) => `<b>${esc(x.page_name)}</b> <span class="muted">(${esc(POST_ST[x.status] || x.status)} ${fmtTime(x.at)})</span>`).join(', ')}</div>` : ''}</div>
       <div class="row sact"><button class="btn sm" data-share="${i}">Chia sẻ</button><button class="btn ghost sm" data-rew="${i}">AI viết bài</button><a class="btn ghost sm" href="${esc(it.url)}" target="_blank" rel="noopener">Mở</a></div>
     </article>`).join('')}</div>`;
   const run = (it, mode) => {
     if (!pages.length) return toast(me.role === 'owner' ? 'Vui lòng kết nối Fanpage trước' : 'Quý khách chưa được giao Fanpage nào');
     modal(`<h2>${mode === 'share' ? 'Chia sẻ bài này' : 'AI viết bài mới từ bài này'}</h2>
       <p class="muted small">${esc(it.title)}</p>
+      ${posted(it).length ? `<div class="alert warn small">Bài này đã có ở: ${posted(it).map((x) => `${esc(x.page_name)} (${esc(POST_ST[x.status] || x.status)} ${fmtTime(x.at)})`).join(', ')}. Chọn Fanpage khác để tránh đăng trùng.</div>` : ''}
       <label>Đăng lên Fanpage</label><div class="pick">${pages.map((p) => `<label class="check"><input type="checkbox" name="wpg" value="${esc(p.id)}" ${pages.length === 1 ? 'checked' : ''}> ${esc(p.name)}</label>`).join('')}</div>
       ${mode === 'rewrite' ? '<label for="wlen">Độ dài</label><select id="wlen"><option value="ngan">Ngắn</option><option value="vua" selected>Vừa</option><option value="dai">Dài</option></select>' : ''}
       <div id="wmsg"></div>
@@ -1652,6 +1680,7 @@ function renderSourceItems(pages) {
             api('/api/content?status=draft').catch(() => ({})),
           ]);
           close();
+          srcShared.at = 0;
           const chosen = pages.filter((p) => page_ids.includes(p.id));
           const isFb = /facebook\.com/.test(it.url);
           openContentForm(chosen, null, { can_create: true, can_approve: me.role === 'owner' || me.role === 'manager', media_enabled: !!c.media_enabled },
