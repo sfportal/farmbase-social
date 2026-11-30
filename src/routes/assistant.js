@@ -18,7 +18,8 @@ import { jobsForContents } from './cowork.js';
 const VN = 7 * 3600;
 const DAY = 86400;
 const WEEKDAYS = ['Chủ nhật', 'Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy'];
-const DEFAULT_TIMES = ['19:30', '11:30'];
+const DEFAULT_TIMES = ['19:30', '11:30', '07:30', '16:30'];
+export const MAX_TIMES = 4;
 
 // ---------- Ngày giờ Việt Nam ----------
 export const vnDate = (ts) => new Date((ts + VN) * 1000).toISOString().slice(0, 10);
@@ -47,8 +48,10 @@ export async function putSetting(env, key, value, userId = null) {
 }
 export function pageCfg(settings, pageId, hasTopics) {
   const c = settings.pages?.[pageId] || {};
-  const per = [1, 2].includes(c.per_day) ? c.per_day : 1;
-  const times = Array.isArray(c.times) && c.times.length ? c.times.filter((t) => /^\d{2}:\d{2}$/.test(t)).slice(0, 2) : DEFAULT_TIMES;
+  // Giờ đăng gợi ý: Quý khách thêm, bớt, sửa (1 đến MAX_TIMES giờ); số bài mỗi ngày = số giờ đăng.
+  const per = Number.isInteger(c.per_day) && c.per_day >= 1 ? Math.min(c.per_day, MAX_TIMES) : 1;
+  let times = Array.isArray(c.times) ? [...new Set(c.times.filter((t) => /^\d{2}:\d{2}$/.test(t)))].sort().slice(0, per) : [];
+  for (const d of DEFAULT_TIMES) if (times.length < per && !times.includes(d)) times.push(d);
   // options: số phương án cho mỗi chỗ đăng (mặc định 2 để Quý khách chọn); share: thêm 1 bài chia sẻ tin báo mỗi ngày.
   // Mỗi Fanpage do Chủ hệ thống tự bật trợ lý AI và Cowork; Trang chưa thiết lập thì mặc định tắt cả hai.
   // design: Cowork thiết kế hình cho bài trợ lý; design_since: chỉ thiết kế bài soạn từ ngày bật trở đi.
@@ -257,7 +260,7 @@ export async function makePlan(env, page, ws, cfg, { feedback = '' } = {}) {
   const days = Array.from({ length: 7 }, (_, i) => addDays(ws, i));
   const prev = await env.DB.prepare('SELECT body FROM social_plans WHERE page_id = ? AND week_start = ?').bind(page.id, ws).first();
   const lib0 = await promptLibrary(env);
-  const prompt = `[VIEC:plan] Lập kế hoạch nội dung Facebook tuần ${ws} đến ${days[6]} cho Fanpage "${page.name}", mỗi ngày ${cfg.per_day} bài, giờ đăng gợi ý ${cfg.times.slice(0, cfg.per_day).join(' và ')}.
+  const prompt = `[VIEC:plan] Lập kế hoạch nội dung Facebook tuần ${ws} đến ${days[6]} cho Fanpage "${page.name}", mỗi ngày ${cfg.per_day} bài, giờ đăng gợi ý ${cfg.times.slice(0, cfg.per_day).join(', ')}.
 Phân bổ theo tỷ trọng chủ đề. Định dạng: CẢ TUẦN CHỈ 1 BÀI VIDEO NGẮN (Reels) duy nhất, các bài còn lại là ảnh đơn hoặc carousel ảnh thật. Ngày đầu tuần ưu tiên bài kiến thức, cuối tuần ưu tiên câu chuyện, hình ảnh thật. Bám mùa vụ hiện tại và tin tức mới nếu có.
 ${days.map((d) => `NGAY ${d} (${weekday(d)})`).join('\n')}
 ${feedback ? `\nGÓP Ý CỦA NGƯỜI DUYỆT CHO KẾ HOẠCH (bắt buộc làm theo): ${feedback}\n` : ''}${prev && feedback ? `\nKẾ HOẠCH CŨ:\n${cut(prev.body, 2500)}\n` : ''}
@@ -753,7 +756,7 @@ export async function assistantState(request, env, user) {
   });
 }
 
-// PUT /api/assistant/settings { page_id, on, per_day, times, website }
+// PUT /api/assistant/settings { page_id, on, times (1–4 giờ, số bài mỗi ngày = số giờ), website, design, options, share }
 export async function saveAssistantSettings(request, env, user) {
   requireRole(user, 'owner'); // thiết lập AI: chỉ Chủ hệ thống
   const b = await readJson(request);
@@ -764,10 +767,12 @@ export async function saveAssistantSettings(request, env, user) {
   const prevCfg = settings.pages[pid] || {};
   // Cowork thiết kế hình: bật lần đầu thì chỉ nhận bài trợ lý soạn từ đầu ngày hôm đó (giờ VN), không làm lại hình bài cũ.
   const design = b.design === undefined ? !!prevCfg.design : !!b.design;
+  const times = [...new Set((Array.isArray(b.times) ? b.times : []).filter((x) => /^([01]\d|2[0-3]):[0-5]\d$/.test(x)))].sort();
+  if (!times.length) throw new HttpError(400, 'Cần ít nhất 1 giờ đăng gợi ý', 'invalid');
+  if (times.length > MAX_TIMES) throw new HttpError(400, `Tối đa ${MAX_TIMES} giờ đăng mỗi ngày`, 'invalid');
   const design_since = design ? (prevCfg.design && prevCfg.design_since ? prevCfg.design_since : tsAt(vnDate(now()), '00:00')) : 0;
   settings.pages[pid] = {
-    on: !!b.on, design, design_since, per_day: Number(b.per_day) === 2 ? 2 : 1,
-    times: (Array.isArray(b.times) ? b.times : []).filter((x) => /^([01]\d|2[0-3]):[0-5]\d$/.test(x)).slice(0, 2),
+    on: !!b.on, design, design_since, per_day: times.length, times,
     website: b.website !== false, options: Number(b.options) === 1 ? 1 : 2, share: b.share !== false,
   };
   await putSetting(env, 'assistant', settings, user.id);
