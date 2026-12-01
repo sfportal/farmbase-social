@@ -574,3 +574,46 @@ table.cards td { overflow-wrap: anywhere; }
 .admedia .mth img, .admedia .mth video { width: 100%; height: 100%; object-fit: cover; }
 .admedia .mx { position: absolute; top: 4px; right: 4px; width: 28px; height: 28px; border-radius: 50%; border: 0; background: rgba(0,0,0,.6); color: #fff; font-size: 18px; line-height: 1; cursor: pointer; }
 .adbody textarea { width: 100%; font: inherit; }
+
+/* Hành trình bài đăng (Lịch đăng › Hành trình): 3 mốc soạn → duyệt, lên lịch → Facebook đăng */
+.story { padding: 16px 0; border-bottom: 1px solid var(--line); }
+.story:last-child { border-bottom: 0; }
+.modal .story { padding-top: 4px; border: 0; }
+.shead { display: flex; gap: 12px; align-items: center; margin-bottom: 14px; }
+.shead .mt { width: 44px; height: 44px; flex: none; border-radius: 8px; overflow: hidden; background: var(--sprout); display: flex; align-items: center; justify-content: center; }
+.shead .mt img, .shead .mt video { width: 100%; height: 100%; object-fit: cover; }
+.shead .grow { min-width: 0; }
+.smsg { margin-top: 2px; }
+.stl { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 0; position: relative; }
+.sstep { position: relative; padding: 0 14px 0 0; }
+.sstep::before { content: ''; position: absolute; top: 15px; left: 32px; right: 0; height: 2px; background: var(--line); }
+.sstep:last-child::before { display: none; }
+.sstep.s-done::before { background: var(--leaf); }
+.sdot { position: relative; z-index: 1; width: 32px; height: 32px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 14px;
+  background: var(--surface); border: 2px solid var(--line); color: var(--muted); }
+.sstep.s-done .sdot { background: var(--leaf); border-color: var(--leaf); color: #fff; }
+.sstep.s-wait .sdot { border-color: var(--gold); color: var(--gold); background: var(--warn-bg); }
+.sstep.s-err .sdot { border-color: var(--danger); color: var(--danger); background: var(--danger-bg); }
+.sbody { margin-top: 8px; font-size: 13.5px; line-height: 1.45; }
+.sname { font-weight: 700; margin-bottom: 2px; }
+.sstep.s-todo .sname { color: var(--muted); }
+.sl.muted { color: var(--muted); }
+.sl.gap { color: var(--forest); font-size: 12.5px; }
+.sl.err { color: var(--danger); }
+.sl.warn { color: var(--warn); }
+.sl .aibadge { vertical-align: middle; }
+.slog { margin-top: 12px; }
+.slog summary { cursor: pointer; color: var(--muted); }
+.slog ul { margin: 8px 0 0; padding-left: 18px; }
+.slog li { margin: 3px 0; }
+.slog .err { color: var(--danger); }
+.tlnote { margin: 0 0 10px; }
+@media (prefers-color-scheme: dark) { .sl.gap { color: var(--leaf); } }
+@media (max-width: 700px) {
+  .stl { grid-template-columns: 1fr; }
+  .sstep { display: flex; gap: 12px; padding: 0 0 14px; }
+  .sstep::before { top: 32px; bottom: 0; left: 15px; right: auto; width: 2px; height: auto; }
+  .sdot { flex: none; }
+  .sbody { margin-top: 5px; }
+  .seg button { padding: 7px 11px; }
+}

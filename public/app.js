@@ -1146,6 +1146,7 @@ function contentCard(c, perms) {
   if (perms.can_approve && c.status === 'scheduled') acts.push(`<button class="btn danger sm" data-c-cancel="${c.id}">Hủy lịch</button>`);
   if (editable) acts.push(`<button class="btn ghost sm" data-c-del="${c.id}">Xóa</button>`);
   if (c.fb_post_id && c.status === 'published') acts.push(`<a class="btn ghost sm" href="https://www.facebook.com/${esc(c.fb_post_id)}" target="_blank" rel="noopener">Xem trên Facebook</a>`);
+  acts.push(`<button class="btn ghost sm" data-c-story="${c.id}">Hành trình</button>`);
   return `<article class="post" id="c-${c.id}">
     ${cardThumb(c)}
     <div class="grow">
@@ -1159,6 +1160,109 @@ function contentCard(c, perms) {
       <div class="muted small">Soạn: ${c.ai && !c.created_by_name ? `<span class="aibadge">${icon('ai')}Trợ lý AI</span>` : esc(c.created_by_name || '–')}${c.approved_by_name ? ` · Duyệt: ${esc(c.approved_by_name)}` : ''}</div>
       ${acts.length ? `<div class="row" style="margin-top:8px">${acts.join('')}</div>` : ''}
     </div></article>`;
+}
+
+// ---------- Hành trình bài đăng: soạn → duyệt, lên lịch → Facebook đăng ----------
+const tlCache = {};
+const fmtSpan = (sec) => {
+  sec = Math.abs(Math.round(sec));
+  if (sec < 60) return 'chưa tới 1 phút';
+  const m = Math.round(sec / 60);
+  if (m < 60) return `${m} phút`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h} giờ${m % 60 ? ` ${m % 60} phút` : ''}`;
+  const d = Math.floor(h / 24);
+  return `${d} ngày${h % 24 ? ` ${h % 24} giờ` : ''}`;
+};
+async function loadTimeline(ids, force) {
+  const need = ids.filter((id) => force || !tlCache[id]);
+  for (let i = 0; i < need.length; i += 60) {
+    const d = await api(`/api/content/timeline?ids=${need.slice(i, i + 60).join(',')}`);
+    for (const it of d.items) tlCache[it.id] = it;
+  }
+  return ids.map((id) => tlCache[id]).filter(Boolean);
+}
+function storyCard(it, c) {
+  const st = it.steps; const cr = st.created; const ap = st.approved; const fb = st.facebook;
+  const nowS = Date.now() / 1000;
+  const step = (cls, n, ic, title, lines) => `<li class="sstep ${cls}"><span class="sdot" aria-hidden="true">${ic}</span><div class="sbody"><div class="sname">${n}. ${title}</div>${lines.filter(Boolean).join('')}</div></li>`;
+  const ln = (h, cls = '') => `<div class="sl ${cls}">${h}</div>`;
+  // Mốc 1: soạn bài
+  const who = cr.source === 'ai' ? `<span class="aibadge">${icon('ai')}Trợ lý AI</span>` : cr.source === 'api' ? `Qua API${cr.key ? ` (${esc(cr.key)})` : ''}` : esc(cr.by || 'Nhân viên');
+  const s1 = step('s-done', 1, '✎', cr.source === 'ai' ? 'Trợ lý AI soạn bài' : 'Nhân viên soạn bài', [
+    ln(`<b>${fmtTime(cr.at)}</b>`), ln(`Người soạn: ${who}`, 'muted'),
+    cr.topic ? ln(`Chủ đề: ${esc(cr.topic)}`, 'muted') : '',
+    cr.submitted_at && cr.source !== 'ai' ? ln(`Gửi duyệt ${fmtTime(cr.submitted_at)}`, 'muted') : '']);
+  // Mốc 2: duyệt và lên lịch trên FarmBase Social
+  let s2;
+  const rej = [...it.events].reverse().find((e) => e.action === 'post_rejected');
+  if (ap) {
+    const lines = [ln(`<b>${ap.at ? fmtTime(ap.at) : 'Không rõ giờ duyệt'}</b>`), ap.by ? ln(`Người duyệt: ${esc(ap.by)}`, 'muted') : ''];
+    if (ap.at) lines.push(ln(`Sau ${fmtSpan(ap.at - cr.at)} kể từ khi soạn`, 'gap'));
+    if (ap.mode === 'scheduled' && ap.scheduled_at) lines.push(ln(`Lên lịch đăng: <b>${fmtTime(ap.scheduled_at)}</b>`));
+    if (ap.mode === 'now') lines.push(ln('Duyệt và đăng ngay'));
+    if (ap.mode === 'failed') lines.push(ln(`Gửi lên Facebook lỗi${ap.error ? `: ${esc(ap.error)}` : ''}`, 'err'));
+    s2 = step(ap.mode === 'failed' ? 's-err' : 's-done', 2, '✓', ap.mode === 'now' ? 'Duyệt và đăng ngay' : ap.mode === 'failed' ? 'Duyệt, đăng lỗi' : 'Duyệt và lên lịch', lines);
+  } else if (it.status === 'rejected') {
+    s2 = step('s-err', 2, '✕', 'Bị từ chối', [rej ? ln(`<b>${fmtTime(rej.at)}</b>`) : '', rej?.by ? ln(`Người từ chối: ${esc(rej.by)}`, 'muted') : '', rej?.reason ? ln(`Lý do: ${esc(rej.reason)}`, 'muted') : '']);
+  } else if (it.status === 'pending') {
+    s2 = step('s-wait', 2, '…', 'Đang chờ duyệt', [ln(`Đã chờ ${fmtSpan(nowS - (cr.submitted_at || cr.at))}`, 'muted')]);
+  } else {
+    s2 = step('s-todo', 2, '2', 'Chưa duyệt', [ln(it.status === 'draft' ? 'Bài còn là nháp, chưa gửi duyệt' : 'Chưa lên lịch', 'muted')]);
+  }
+  // Mốc 3: Facebook đăng thật
+  let s3;
+  if (fb?.upcoming) {
+    s3 = step('s-wait', 3, 'f', 'Facebook sẽ tự đăng', [ln(`<b>${fmtTime(fb.at)}</b>`), ln(`Còn ${fmtSpan(fb.at - nowS)}`, 'muted'), ln('Lịch đã nằm trên Facebook, không cần mở máy', 'muted')]);
+  } else if (fb) {
+    const lines = [ln(`<b>${fmtTime(fb.at)}</b>`)];
+    lines.push(ln(fb.confirmed ? 'Giờ đăng đọc từ Facebook' : fb.missing ? 'Chưa đọc được bài trên Facebook (có thể đã bị xóa); giờ theo FarmBase Social' : 'Giờ theo FarmBase Social', 'muted'));
+    if (fb.at && ap?.at) lines.push(ln(`Sau ${fmtSpan(fb.at - ap.at)} kể từ khi duyệt`, 'gap'));
+    if (fb.confirmed && ap?.mode === 'scheduled' && ap.scheduled_at && Math.abs(fb.at - ap.scheduled_at) > 300) lines.push(ln(`Lệch ${fmtSpan(fb.at - ap.scheduled_at)} so với giờ hẹn`, 'warn'));
+    if (it.fb_post_id) lines.push(ln(`<a href="https://www.facebook.com/${esc(it.fb_post_id)}" target="_blank" rel="noopener">Xem trên Facebook</a>`));
+    s3 = step('s-done', 3, 'f', 'Facebook đã đăng', lines);
+  } else if (it.status === 'failed') {
+    s3 = step('s-err', 3, '!', 'Facebook chưa đăng', [ln('Bài gửi lên lỗi, cần đăng lại', 'muted')]);
+  } else {
+    s3 = step('s-todo', 3, '3', 'Facebook chưa đăng', [ln('Chờ duyệt và lên lịch', 'muted')]);
+  }
+  const evs = it.events.map((e) => `<li><span class="muted">${fmtTime(e.at)}</span> ${esc(ACTIONS[e.action] || e.action)}${e.by ? ` · ${esc(e.by)}` : ''}${e.action === 'post_time_changed' && e.to ? ` → ${fmtTime(e.to)}` : ''}${e.reason ? ` · ${esc(e.reason)}` : ''}${e.error ? ` · <span class="err">${esc(e.error)}</span>` : ''}</li>`);
+  const [label, cls] = CSTATUS[it.status] || [it.status, 'off'];
+  return `<article class="story" id="s-${it.id}">
+    <div class="shead">${c ? `<span class="mt">${itemThumb(c) || ''}</span>` : ''}<div class="grow"><div class="small ellipsis"><b>${esc(it.page_name)}</b> <span class="badge ${cls}">${label}</span></div>
+      <div class="small ellipsis smsg">${esc((it.message || '(Bài chỉ có ảnh, video hoặc liên kết)').split('\n')[0])}</div></div>
+      <button type="button" class="btn ghost sm" data-s-open="${it.id}">Xem bài</button></div>
+    <ol class="stl">${s1}${s2}${s3}</ol>
+    ${evs.length ? `<details class="slog small"><summary>Toàn bộ thao tác (${evs.length})</summary><ul>${evs.join('')}</ul></details>` : ''}
+  </article>`;
+}
+function openStory(c) {
+  modal(`<h2>Hành trình bài đăng</h2><div id="stbox"><div class="muted">Đang tải…</div></div><div class="actions"><button type="button" class="btn ghost" data-close>Đóng</button></div>`, async (m, close) => {
+    m.querySelector('[data-close]').onclick = close;
+    try {
+      const [it] = await loadTimeline([c.id], true);
+      m.querySelector('#stbox').innerHTML = it ? storyCard(it, c) : '<div class="muted">Không tìm thấy bài.</div>';
+      const b = m.querySelector('[data-s-open]'); if (b) b.remove();
+    } catch (e) { m.querySelector('#stbox').innerHTML = `<div class="alert err">${esc(e.message)}</div>`; }
+  });
+}
+async function drawTimeline(box, items) {
+  const list = box.querySelector('#tl');
+  const n = calState.tlN || 20;
+  const shown = items.slice(0, n);
+  if (!shown.length) { list.innerHTML = '<div class="card"><p class="muted" style="margin:0">Không có bài nào khớp bộ lọc.</p></div>'; return; }
+  list.innerHTML = '<div class="card"><div class="muted">Đang tải hành trình bài đăng…</div></div>';
+  try {
+    const tl = await loadTimeline(shown.map((c) => c.id));
+    if (!document.body.contains(list)) return;
+    const byId = Object.fromEntries(items.map((c) => [c.id, c]));
+    list.innerHTML = `<p class="muted small tlnote">Mỗi bài có 3 mốc: soạn bài, duyệt và lên lịch trên FarmBase Social, Facebook đăng thật. Giờ đăng thật đọc từ Facebook.</p>
+      <div class="card">${tl.map((it) => storyCard(it, byId[it.id])).join('')}</div>
+      ${items.length > n ? `<div class="row" style="justify-content:center;margin-top:12px"><button class="btn ghost" id="tlmore">Xem thêm ${Math.min(20, items.length - n)} bài (còn ${items.length - n})</button></div>` : ''}`;
+    list.querySelectorAll('[data-s-open]').forEach((b) => (b.onclick = () => { calState.view = 'list'; calState.focus = Number(b.dataset.sOpen); drawCalendar(); }));
+    const more = list.querySelector('#tlmore');
+    if (more) more.onclick = () => { calState.tlN = n + 20; drawTimeline(box, items); };
+  } catch (e) { list.innerHTML = `<div class="alert err">${esc(e.message)}</div>`; }
 }
 
 // Bước duyệt: người duyệt chọn Fanpage (một hoặc nhiều) và giờ đăng, rồi đăng ngay hoặc hẹn giờ.
@@ -1211,6 +1315,7 @@ async function loadCalendar() {
   const qs = new URLSearchParams();
   if (calState.page) qs.set('page_id', calState.page);
   calData = await api(`/api/content?${qs}`);
+  for (const k of Object.keys(tlCache)) delete tlCache[k];
   // Danh sách người soạn cho bộ lọc
   const bySel = document.getElementById('cfby');
   if (bySel) {
@@ -1239,7 +1344,14 @@ function drawCalendar() {
     const t = c.status === 'published' ? c.published_at : (c.scheduled_at || c.created_at);
     (groups[dayKey(t)] ||= []).push(c);
   }
-  const seg = `<div class="seg" role="group" aria-label="Kiểu xem"><button class="${calState.view === 'list' ? 'on' : ''}" data-view="list">Danh sách</button><button class="${calState.view === 'month' ? 'on' : ''}" data-view="month">Lịch tháng</button></div>`;
+  const seg = `<div class="seg" role="group" aria-label="Kiểu xem"><button class="${calState.view === 'list' ? 'on' : ''}" data-view="list">Danh sách</button><button class="${calState.view === 'month' ? 'on' : ''}" data-view="month">Lịch tháng</button><button class="${calState.view === 'timeline' ? 'on' : ''}" data-view="timeline">Hành trình</button></div>`;
+  if (calState.view === 'timeline') {
+    box.innerHTML = `<div class="calbar"><div class="chips">${chips}</div>${seg}</div><div id="tl"></div>`;
+    box.querySelectorAll('[data-st]').forEach((b) => (b.onclick = () => { calState.status = b.dataset.st; calState.tlN = 20; drawCalendar(); }));
+    box.querySelectorAll('[data-view]').forEach((b) => (b.onclick = () => { calState.view = b.dataset.view; drawCalendar(); }));
+    drawTimeline(box, d.items);
+    return;
+  }
   if (calState.view === 'month') {
     box.innerHTML = `<div class="calbar"><div class="chips">${chips}</div>${seg}</div>${monthGrid(d.items)}`;
     box.querySelectorAll('[data-st]').forEach((b) => (b.onclick = () => { calState.status = b.dataset.st; drawCalendar(); }));
@@ -1267,6 +1379,7 @@ function drawCalendar() {
   }));
   box.querySelectorAll('[data-c-submit]').forEach((b) => (b.onclick = () => act(b, () => api(`/api/content/${b.dataset.cSubmit}/submit`, { method: 'POST' }), 'Đã gửi duyệt')));
   box.querySelectorAll('[data-c-approve]').forEach((b) => (b.onclick = () => openApprove(byId[b.dataset.cApprove])));
+  box.querySelectorAll('[data-c-story]').forEach((b) => (b.onclick = () => openStory(byId[b.dataset.cStory])));
   if (calState.focus) { const el = document.getElementById(`c-${calState.focus}`); calState.focus = null; if (el) { el.scrollIntoView({ block: 'center' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 2000); } }
   box.querySelectorAll('[data-c-reject]').forEach((b) => (b.onclick = () => {
     modal(`<h2>Từ chối bài</h2><label for="why">Lý do (người soạn sẽ thấy)</label><textarea id="why" rows="3" maxlength="500"></textarea>

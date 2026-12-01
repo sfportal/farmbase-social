@@ -45,6 +45,7 @@ const ROUTES = [
   ['POST', '/api/pages/:id/refresh', fb.refreshPage],
   ['POST', '/api/pages/:id/disconnect', fb.disconnectPage],
   ['GET', '/api/content', content.listContent],
+  ['GET', '/api/content/timeline', content.contentTimeline],
   ['POST', '/api/content', content.createContent],
   ['PATCH', '/api/content/:id', content.updateContent],
   ['DELETE', '/api/content/:id', content.deleteContent],
