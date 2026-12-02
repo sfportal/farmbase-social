@@ -3,6 +3,7 @@ import { hashPassword, tempPassword } from '../lib/crypto.js';
 import { HttpError, json, readJson, now, isEmail } from '../lib/http.js';
 import { ROLES, ROLE_LABELS, requireRole } from '../lib/auth.js';
 import { audit } from '../lib/audit.js';
+import { designReqOf, saveDesignReq } from './design-requests.js';
 
 async function pageIdsFor(env, userId) {
   const { results } = await env.DB.prepare('SELECT page_id FROM social_user_pages WHERE user_id = ?').bind(userId).all();
@@ -50,7 +51,8 @@ export async function listUsers(request, env, user) {
   const { results: links } = await env.DB.prepare('SELECT user_id, page_id FROM social_user_pages').all();
   const byUser = {};
   for (const l of links) (byUser[l.user_id] ||= []).push(l.page_id);
-  return json({ users: results.map((u) => shape(u, byUser[u.id] || [])), roles: ROLES.map((r) => ({ id: r, label: ROLE_LABELS[r] })) });
+  const dr = await designReqOf(env, results);
+  return json({ users: results.map((u) => ({ ...shape(u, byUser[u.id] || []), design_req: dr[u.id] })), roles: ROLES.map((r) => ({ id: r, label: ROLE_LABELS[r] })) });
 }
 
 export async function createUser(request, env, user) {
@@ -113,8 +115,10 @@ export async function updateUser(request, env, user, id) {
   }
   if (changes.status === 'disabled') await env.DB.prepare('DELETE FROM social_sessions WHERE user_id = ?').bind(target.id).run();
   if (body.page_ids !== undefined) await setPages(env, target.id, body.page_ids);
+  let designReq;
+  if (body.design_req && typeof body.design_req === 'object') designReq = await saveDesignReq(env, target, body.design_req, user.id);
 
-  await audit(env, request, user.id, 'user_updated', target.email, { ...changes, page_ids: body.page_ids });
+  await audit(env, request, user.id, 'user_updated', target.email, { ...changes, page_ids: body.page_ids, design_req: designReq });
   const row = await env.DB.prepare('SELECT * FROM social_users WHERE id = ?').bind(target.id).first();
   return json({ user: shape(row, await pageIdsFor(env, target.id)) });
 }

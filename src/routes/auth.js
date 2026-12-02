@@ -1,4 +1,5 @@
 // Đăng nhập, đăng xuất, thông tin tài khoản, đổi mật khẩu.
+import { quotaFor } from './design-requests.js';
 import { hashPassword, verifyPassword, sha256 } from '../lib/crypto.js';
 import { HttpError, json, readJson, now, checkPasswordStrength } from '../lib/http.js';
 import {
@@ -70,7 +71,8 @@ export async function logoutAll(request, env, user) {
 export async function me(request, env, user) {
   if (!user) return json({ user: null });
   const pageCount = (await allowedPageIds(env, user)).length;
-  return json({ user: publicUser(user), page_count: pageCount });
+  const q = await quotaFor(env, user);
+  return json({ user: { ...publicUser(user), design_req: { on: q.on, limit: q.limit } }, page_count: pageCount });
 }
 
 export async function changePassword(request, env, user) {

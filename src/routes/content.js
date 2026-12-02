@@ -509,3 +509,67 @@ async function publishItem(env, request, user, row) {
   }
   return shape(await loadItem(env, user, row.id), now());
 }
+
+// ---------- Bài đã chia sẻ theo liên kết; gợi ý giờ đăng còn trống ----------
+const URL_RE = /https?:\/\/[^\s"'<>)]+/g;
+export const normUrl = (u) => String(u || '').trim().replace(/[.,;!?]+$/, '').replace(/#.*$/, '').replace(/\/+$/, '').replace(/^http:/, 'https:').toLowerCase();
+
+// GET /api/content/shared: liên kết đã có bài (chia sẻ hoặc viết lại có "Nguồn:") ở Fanpage nào, 90 ngày gần nhất.
+export async function sharedLinks(request, env, user) {
+  const ids = await allowedPageIds(env, user);
+  if (!ids.length) return json({ items: {} });
+  const { results } = await env.DB.prepare(
+    `SELECT c.id, c.page_id, p.name AS page_name, c.status, c.link, c.message, c.scheduled_at, c.published_at, c.created_at FROM social_content c JOIN social_pages p ON p.id = c.page_id
+     WHERE c.page_id IN (${ids.map(() => '?').join(',')}) AND c.created_at >= ? AND c.status NOT IN ('rejected','cancelled') AND (c.link IS NOT NULL OR c.message LIKE '%http%') ORDER BY c.created_at DESC LIMIT 600`
+  ).bind(...ids, now() - 90 * 86400).all();
+  const items = {};
+  for (const r of results) {
+    const urls = new Set([r.link, ...(String(r.message || '').match(URL_RE) || [])].filter(Boolean).map(normUrl));
+    for (const u of urls) {
+      if (!u || /farmbase\.vn\/?$/.test(u)) continue;
+      (items[u] ||= []).push({ id: r.id, page_id: r.page_id, page_name: r.page_name, status: r.status, at: r.published_at || r.scheduled_at || r.created_at });
+    }
+  }
+  return json({ items });
+}
+
+// GET /api/content/free-slots?page_ids=a,b&days=5&n=3: giờ đăng còn trống (chưa có bài trong ±90 phút) trong vài ngày tới,
+// theo giờ đăng gợi ý của từng Trang (trang Trợ lý AI) và các khung giờ phổ biến.
+export async function freeSlots(request, env, user) {
+  const q = new URL(request.url).searchParams;
+  const allowed = await allowedPageIds(env, user);
+  const pages = (q.get('page_ids') || '').split(',').filter((p) => allowed.includes(p)).slice(0, 20);
+  if (!pages.length) return json({ slots: [] });
+  const days = Math.min(14, Math.max(1, Math.floor(Number(q.get('days')) || 5)));
+  const n = Math.min(10, Math.max(1, Math.floor(Number(q.get('n')) || 3)));
+  const { getSetting, pageCfg } = await import('./assistant.js');
+  const settings = await getSetting(env, 'assistant', { pages: {} });
+  const pref = [...new Set(pages.flatMap((p) => pageCfg(settings, p, true).times))];
+  const times = [...new Set([...pref, '07:30', '11:30', '16:30', '19:30', '21:00'])];
+  const t = now();
+  const VN = 7 * 3600;
+  const end = t + (days + 1) * 86400;
+  const { results } = await env.DB.prepare(
+    `SELECT COALESCE(scheduled_at, published_at) AS at FROM social_content WHERE page_id IN (${pages.map(() => '?').join(',')})
+     AND status IN ('draft','pending','scheduled','published') AND COALESCE(scheduled_at, published_at) BETWEEN ? AND ?`
+  ).bind(...pages, t - 86400, end).all();
+  const busy = results.map((r) => r.at).filter(Boolean);
+  const day0 = Math.floor((t + VN) / 86400) * 86400 - VN; // 0h hôm nay giờ Việt Nam
+  const slots = [];
+  for (let d = 0; d <= days && slots.length < n * 4; d++) {
+    for (const hm of times) {
+      const [h, m] = hm.split(':').map(Number);
+      const at = day0 + d * 86400 + h * 3600 + m * 60;
+      if (at < t + 30 * 60 || at > t + days * 86400) continue;
+      if (busy.some((b) => Math.abs(b - at) < 90 * 60)) continue;
+      slots.push({ at, preferred: pref.includes(hm) });
+    }
+  }
+  // Ưu tiên giờ gợi ý của Trang, rồi sớm nhất; mỗi ngày tối đa 1 gợi ý để rải đều.
+  slots.sort((a, b) => (b.preferred - a.preferred) || a.at - b.at);
+  const out = []; const usedDay = new Set();
+  for (const s of slots) { const k = Math.floor((s.at + VN) / 86400); if (usedDay.has(k)) continue; usedDay.add(k); out.push(s); if (out.length >= n) break; }
+  for (const s of slots) { if (out.length >= n) break; if (!out.includes(s)) out.push(s); }
+  out.sort((a, b) => a.at - b.at);
+  return json({ slots: out });
+}

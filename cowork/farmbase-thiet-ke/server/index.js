@@ -21,6 +21,7 @@ const MAX_DOWNLOAD = 25 * 1024 * 1024;
 const MIME = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.mp4': 'video/mp4' };
 
 const code = (id) => `TK-${String(id).padStart(4, '0')}`;
+const rcode = (id) => `YC-${String(id).padStart(4, '0')}`;
 const rel = (p) => path.relative(ROOT, p).split(path.sep).join('/');
 
 // Đường dẫn Cowork đưa vào có thể là: tương đối trong thư mục làm việc, tuyệt đối trên máy, hoặc đường dẫn trong máy ảo
@@ -40,6 +41,11 @@ function resolveIn(p) {
   if (real !== root && !real.startsWith(root + path.sep)) throw new Error(`Chỉ dùng file trong thư mục làm việc ${ROOT}`);
   return real;
 }
+function reqDir(id, ...sub) {
+  const d = path.join(ROOT, WORK, rcode(id), ...sub);
+  fs.mkdirSync(d, { recursive: true });
+  return d;
+}
 function jobDir(id, ...sub) {
   const d = path.join(ROOT, WORK, code(id), ...sub);
   fs.mkdirSync(d, { recursive: true });
@@ -56,6 +62,26 @@ async function api(method, p, { body, raw, type } = {}) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(`${data.error || `FarmBase Social trả lỗi ${res.status}`}${data.code ? ` (${data.code})` : ''}`);
   return data;
+}
+
+// Tải file zip của yêu cầu (cần mã kết nối) rồi giải nén bằng lệnh unzip có sẵn trên máy (bỏ qua đường dẫn ra ngoài thư mục).
+async function downloadZip(url, dir, name) {
+  const res = await fetch(url, { headers: { authorization: `Bearer ${KEY}` } });
+  if (!res.ok) throw new Error(`Không tải được file zip (${res.status})`);
+  const buf = Buffer.from(await res.arrayBuffer());
+  fs.mkdirSync(dir, { recursive: true });
+  const zip = path.join(dir, `${name}.zip`);
+  fs.writeFileSync(zip, buf);
+  const out = path.join(dir, name);
+  let unzipped = false, error = '';
+  try {
+    require('child_process').execFileSync('unzip', ['-o', '-q', zip, '-d', out], { stdio: 'ignore', timeout: 120000 });
+    unzipped = true;
+  } catch (e) { error = 'Chưa giải nén được, vui lòng tự giải nén file zip'; }
+  const files = [];
+  const walk = (d) => { for (const f of fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true }) : []) { if (f.name.startsWith('.') || f.name === '__MACOSX') continue; const p = path.join(d, f.name); if (f.isDirectory()) walk(p); else if (files.length < 200) files.push(rel(p)); } };
+  if (unzipped) walk(out);
+  return { zip: rel(zip), bytes: buf.length, folder: unzipped ? rel(out) : null, files, error: error || undefined };
 }
 
 async function download(url, dest) {
@@ -83,9 +109,54 @@ const TOOLS = [
   { name: 'upload_design_file', description: 'Tải một file đã thiết kế (JPG, PNG, WEBP tối đa 10 MB; MP4 tối đa 95 MB) lên FarmBase Social cho việc đang giữ. path là đường dẫn trong thư mục làm việc (tương đối, hoặc đường dẫn .../mnt/<thư mục>/...).', inputSchema: { type: 'object', properties: { job_id: { type: 'integer' }, path: { type: 'string' }, label: { type: 'string', description: 'Tên phương án: A, B, C' }, note: { type: 'string', description: 'Ý tưởng, nguồn ảnh (ghi rõ Kho #mã hoặc link ảnh miễn phí)' } }, required: ['job_id', 'path'] } },
   { name: 'submit_design_job', description: 'Báo đã giao sau khi tải đủ file. note: tóm tắt ý tưởng, nguồn ảnh, điểm nhân sự cần lưu ý.', inputSchema: { type: 'object', properties: { job_id: { type: 'integer' }, note: { type: 'string' } }, required: ['job_id'] } },
   { name: 'release_design_job', description: 'Trả việc khi không làm được (thiếu ảnh phù hợp, yêu cầu trái quy tắc...), ghi lý do để nhân sự xử lý.', inputSchema: { type: 'object', properties: { job_id: { type: 'integer' }, reason: { type: 'string' } }, required: ['job_id', 'reason'] } },
+  { name: 'list_design_requests', description: 'Liệt kê yêu cầu thiết kế nhân sự gửi theo ngày (prompt, zip tài nguyên, zip mẫu). Cowork làm lúc 11h30 và 14h30.', inputSchema: { type: 'object', properties: {} } },
+  { name: 'get_design_request', description: 'Chi tiết một yêu cầu: prompt, loại, số phương án, góp ý sửa, quy tắc nội dung; tự tải và giải nén zip tài nguyên, zip mẫu, hình các vòng trước về thư mục làm việc.', inputSchema: { type: 'object', properties: { request_id: { type: 'integer' } }, required: ['request_id'] } },
+  { name: 'claim_design_request', description: 'Nhận yêu cầu trước khi làm (giữ 2 giờ). Đã có người nhận thì bỏ qua.', inputSchema: { type: 'object', properties: { request_id: { type: 'integer' } }, required: ['request_id'] } },
+  { name: 'download_request_image', description: 'Tải một ảnh nguồn (https: Kho ảnh, Google Drive công khai, Unsplash, Pexels, Pixabay) về thư mục nguồn của yêu cầu.', inputSchema: { type: 'object', properties: { request_id: { type: 'integer' }, url: { type: 'string' }, name: { type: 'string' } }, required: ['request_id', 'url'] } },
+  { name: 'upload_request_file', description: 'Tải một file kết quả (JPG, PNG, WEBP tối đa 10 MB; MP4 tối đa 95 MB) lên cho yêu cầu đang giữ.', inputSchema: { type: 'object', properties: { request_id: { type: 'integer' }, path: { type: 'string' }, label: { type: 'string' }, note: { type: 'string' } }, required: ['request_id', 'path'] } },
+  { name: 'submit_design_request', description: 'Báo đã giao yêu cầu sau khi tải đủ file, kèm ghi chú.', inputSchema: { type: 'object', properties: { request_id: { type: 'integer' }, note: { type: 'string' } }, required: ['request_id'] } },
+  { name: 'release_design_request', description: 'Trả yêu cầu khi không làm được, ghi lý do để nhân sự xử lý.', inputSchema: { type: 'object', properties: { request_id: { type: 'integer' }, reason: { type: 'string' } }, required: ['request_id', 'reason'] } },
 ];
 
+async function uploadFrom(file, a, url) {
+  const type = MIME[path.extname(file).toLowerCase()];
+  if (!type) throw new Error('Chỉ tải JPG, PNG, WEBP hoặc MP4');
+  const raw = fs.readFileSync(file);
+  const q = new URLSearchParams({ name: path.basename(file) });
+  if (a.label) q.set('label', String(a.label));
+  if (a.note) q.set('note', String(a.note).slice(0, 900));
+  return api('POST', `${url}?${q}`, { raw, type });
+}
+
+async function callRequestTool(name, a) {
+  if (name === 'list_design_requests') return { work_folder: ROOT, ...(await api('GET', '/api/cowork/requests')) };
+  const id = Math.floor(Number(a.request_id));
+  if (!(id > 0)) throw new Error('Thiếu request_id');
+  switch (name) {
+    case 'get_design_request': {
+      const d = await api('GET', `/api/cowork/requests/${id}`);
+      const dir = reqDir(id);
+      const out = { ...d, job_folder: rel(dir), job_folder_host: dir, sources_folder: rel(reqDir(id, 'nguon')), output_folder: rel(reqDir(id, `ket-qua-vong-${d.request.round}`)) };
+      if (d.resource_zip_url) { try { out.resource = await downloadZip(d.resource_zip_url, dir, 'tai-nguyen'); } catch (e) { out.resource = { error: e.message }; } }
+      if (d.sample_zip_url) { try { out.sample = await downloadZip(d.sample_zip_url, dir, 'mau'); } catch (e) { out.sample = { error: e.message }; } }
+      const prev = [];
+      for (const f of d.request.files || []) {
+        try { prev.push({ round: f.round, label: f.label, ...(await download(f.full_url, path.join(reqDir(id, `vong-${f.round}`), safeName(`${f.label}-${f.id}`, String(f.id))))) }); } catch (e) { prev.push({ round: f.round, label: f.label, error: e.message }); }
+      }
+      out.previous_files_downloaded = prev;
+      return out;
+    }
+    case 'claim_design_request': return api('POST', `/api/cowork/requests/${id}/claim`);
+    case 'download_request_image': return download(String(a.url || ''), path.join(reqDir(id, 'nguon'), safeName(a.name, `anh-${Date.now()}`)));
+    case 'upload_request_file': return uploadFrom(resolveIn(a.path), a, `/api/cowork/requests/${id}/files`);
+    case 'submit_design_request': return api('POST', `/api/cowork/requests/${id}/submit`, { body: { note: String(a.note || '') } });
+    case 'release_design_request': return api('POST', `/api/cowork/requests/${id}/release`, { body: { reason: String(a.reason || '') } });
+    default: throw new Error(`Không có công cụ ${name}`);
+  }
+}
+
 async function callTool(name, a = {}) {
+  if (/design_request|request_/.test(name)) return callRequestTool(name, a);
   const id = Math.floor(Number(a.job_id));
   if (name !== 'list_design_jobs' && !(id > 0)) throw new Error('Thiếu job_id');
   switch (name) {
@@ -126,7 +197,7 @@ async function handle(msg) {
   const { id, method, params } = msg;
   if (id === undefined) return; // thông báo (notifications/initialized...)
   try {
-    if (method === 'initialize') return send({ jsonrpc: '2.0', id, result: { protocolVersion: params?.protocolVersion || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'farmbase-thiet-ke', version: '1.0.0' } } });
+    if (method === 'initialize') return send({ jsonrpc: '2.0', id, result: { protocolVersion: params?.protocolVersion || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'farmbase-thiet-ke', version: '1.1.0' } } });
     if (method === 'ping') return send({ jsonrpc: '2.0', id, result: {} });
     if (method === 'tools/list') return send({ jsonrpc: '2.0', id, result: { tools: TOOLS } });
     if (method === 'tools/call') {
