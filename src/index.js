@@ -47,6 +47,7 @@ const ROUTES = [
   ['GET', '/api/content', content.listContent],
   ['GET', '/api/content/shared', content.sharedLinks],
   ['GET', '/api/content/free-slots', content.freeSlots],
+  ['GET', '/api/content/timeline', content.contentTimeline],
   ['POST', '/api/content', content.createContent],
   ['PATCH', '/api/content/:id', content.updateContent],
   ['DELETE', '/api/content/:id', content.deleteContent],

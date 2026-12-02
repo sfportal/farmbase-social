@@ -70,6 +70,18 @@ const fakeGraph = createServer(async (req, res) => {
     if (p === 'act_555/insights') return res.end(JSON.stringify({ data: u.searchParams.get('level') === 'campaign' ? [{ campaign_id: '7001', ...row }] : [row] }));
     res.statusCode = 400; return res.end('{"error":{"message":"(#200) Không có quyền","code":200}}');
   }
+  // Giờ đăng thật của bài (hành trình bài đăng): hỏi gộp ?ids= hoặc từng bài; id có "gone" là bài đã bị xóa trên Facebook.
+  const FB_T = '2026-11-25T01:02:03+0000';
+  if (/^\/v[\d.]+\/?$/.test(u.pathname) && u.searchParams.get('ids')) {
+    const ids = u.searchParams.get('ids').split(',');
+    if (ids.some((x) => x.includes('gone'))) { res.statusCode = 404; return res.end('{"error":{"message":"Some of the aliases you requested do not exist","code":803}}'); }
+    return res.end(JSON.stringify(Object.fromEntries(ids.map((x) => [x, { id: x, created_time: FB_T }]))));
+  }
+  const one = u.pathname.match(/^\/v[\d.]+\/(\d+_[\w]+|photo\d+)$/);
+  if (one && u.searchParams.get('fields') === 'created_time') {
+    if (one[1].includes('gone')) { res.statusCode = 404; return res.end('{"error":{"message":"không có","code":100}}'); }
+    return res.end(JSON.stringify({ id: one[1], created_time: FB_T }));
+  }
   const who = u.pathname.match(/^\/v[\d.]+\/(\d+)$/);
   // Khách 901: Facebook không cho đọc hồ sơ theo id, chỉ lấy được tên qua danh sách cuộc trò chuyện của Trang.
   if (who && who[1] === '901') { res.statusCode = 400; return res.end('{"error":{"message":"Unsupported get request.","code":100}}'); }
@@ -397,6 +409,49 @@ assert.deepEqual(r.data.items.map((i) => [i.page_id, i.status, i.scheduled_at]),
 assert.equal(r.data.item.id, pickId);
 assert.deepEqual(graphWrites.map((w) => w.path), ['/v27.0/111/feed', '/v27.0/222/feed']);
 assert.equal(graphWrites[1].params.scheduled_publish_time, String(at2));
+// Hành trình bài đăng: 3 mốc soạn → duyệt, lên lịch → Facebook đăng (giờ thật đọc từ Graph API, lưu lại)
+{
+  const pick2 = r.data.items[1].id;
+  // Bài hẹn giờ Trang 111 coi như đã tới giờ; một bài đã bị xóa trên Facebook
+  sql(`UPDATE social_content SET scheduled_at = ${nowS() - 600} WHERE id = ${pickId}; UPDATE social_content SET scheduled_at = ${nowS() - 600}, fb_post_id = '222_gone' WHERE id = ${pick2};`);
+  graphHits.length = 0;
+  r = await owner.req(`/api/content/timeline?ids=${[pendingId, schedId, sched2.id, pickId, pick2, 'x', -1].join(',')}`);
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const tl = Object.fromEntries(r.data.items.map((i) => [i.id, i]));
+  assert.equal(r.data.items.length, 5);
+  const fbT = Math.floor(Date.parse('2026-11-25T01:02:03Z') / 1000);
+  // Bài biên tập soạn, bị từ chối, sửa, gửi lại rồi Chủ hệ thống duyệt đăng ngay
+  const a = tl[pendingId].steps;
+  assert.equal(a.created.source, 'staff'); assert.ok(a.created.by); assert.ok(a.created.submitted_at);
+  assert.equal(a.approved.mode, 'now'); assert.ok(a.approved.at >= a.created.at); assert.ok(a.approved.by);
+  assert.deepEqual([a.facebook.at, a.facebook.confirmed], [fbT, true]);
+  assert.ok(tl[pendingId].events.some((e) => e.action === 'post_rejected' && e.reason === 'Thiếu ảnh'));
+  // Bài hẹn giờ bị hủy lịch: về nháp, không còn mốc duyệt
+  assert.equal(tl[schedId].status, 'draft'); assert.equal(tl[schedId].steps.approved, null); assert.equal(tl[schedId].steps.facebook, null);
+  assert.ok(tl[schedId].events.some((e) => e.action === 'post_cancelled'));
+  // Bài hẹn giờ chưa tới giờ: Facebook sẽ tự đăng
+  const b = tl[sched2.id].steps;
+  assert.equal(b.approved.mode, 'scheduled'); assert.equal(b.approved.scheduled_at, at3);
+  assert.deepEqual([b.facebook.upcoming, b.facebook.at], [true, at3]);
+  // Bài hẹn giờ đã tới giờ: giờ thật đọc từ Facebook; bài bị xóa trên Facebook thì báo chưa đọc được
+  assert.deepEqual([tl[pickId].status, tl[pickId].steps.facebook.confirmed, tl[pickId].steps.facebook.at], ['published', true, fbT]);
+  assert.equal(tl[pickId].steps.approved.mode, 'scheduled');
+  assert.deepEqual([tl[pick2].steps.facebook.confirmed, tl[pick2].steps.facebook.missing], [false, true]);
+  const hits = graphHits.filter((h) => h.includes('created_time'));
+  assert.ok(hits.length >= 2, `có hỏi Facebook: ${hits}`);
+  // Lần sau dùng giờ đã lưu, không hỏi lại Facebook (bài bị xóa: 6 giờ sau mới hỏi lại)
+  graphHits.length = 0;
+  r = await owner.req(`/api/content/timeline?ids=${[pendingId, pickId, pick2].join(',')}`);
+  assert.equal(r.data.items.length, 3);
+  assert.equal(graphHits.filter((h) => h.includes('created_time')).length, 0, 'không hỏi lại Facebook');
+  // Biên tập viên chỉ thấy bài của Trang được giao (222), không thấy bài Trang 111
+  r = await viewer.req(`/api/content/timeline?ids=${[pendingId, pickId].join(',')}`);
+  assert.deepEqual(r.data.items.map((i) => i.id), [pendingId]);
+  r = await owner.req('/api/content/timeline');
+  assert.deepEqual(r.data.items, []);
+  // Trả 2 bài về giờ hẹn cũ cho các bước kiểm tra sau
+  sql(`UPDATE social_content SET scheduled_at = ${at2} WHERE id IN (${pickId}, ${pick2}); UPDATE social_content SET fb_post_id = '222_f0' WHERE id = ${pick2};`);
+}
 // Quy định đăng bài và AI viết bài (AI giả trong wrangler.test.jsonc)
 r = await viewer.req('/api/rules', { method: 'PUT', body: { text: 'x' } });
 assert.equal(r.status, 403, 'biên tập không sửa quy định');
@@ -1412,6 +1467,21 @@ for (const [label, viewport] of [['may-tinh', { width: 1366, height: 860 }], ['d
   await page.screenshot({ path: `test-output/${label}-lich-thang.png`, fullPage: true });
   await page.click('.mgrid .mi2');
   await page.waitForSelector('.post.flash');
+  // Hành trình bài đăng: 3 mốc mỗi bài, không tràn ngang; nút trên thẻ bài mở hành trình riêng một bài
+  await page.click('[data-view="timeline"]');
+  await page.waitForSelector('#tl .story .stl');
+  assert.equal(await page.locator('#tl .story').first().locator('.sstep').count(), 3);
+  assert.ok((await page.locator('#tl .sstep.s-done').count()) >= 3, 'có mốc đã xong');
+  assert.ok(await page.locator('#tl').textContent().then((x) => x.includes('Giờ đăng đọc từ Facebook')), 'có giờ đăng đọc từ Facebook');
+  const ovt = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  assert.ok(ovt <= 1, `${label} hành trình: tràn ngang ${ovt}px`);
+  await page.screenshot({ path: `test-output/${label}-lich-dang-hanh-trinh.png`, fullPage: true });
+  await page.click('#tl [data-s-open]');
+  await page.waitForSelector('.post.flash');
+  await page.locator('.post.flash [data-c-story]').click();
+  await page.waitForSelector('.modal .story .stl');
+  await page.screenshot({ path: `test-output/${label}-lich-dang-hanh-trinh-mot-bai.png` });
+  await page.click('.modal [data-close]');
   await page.click('#new');
   await page.waitForSelector('#cf');
   await page.click('#aibox summary');

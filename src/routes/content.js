@@ -4,7 +4,7 @@ import { decryptSecret } from '../lib/crypto.js';
 import { HttpError, json, readJson, now } from '../lib/http.js';
 import { requireRole, allowedPageIds } from '../lib/auth.js';
 import { audit } from '../lib/audit.js';
-import { graphBase } from './facebook.js';
+import { graphBase, graph } from './facebook.js';
 import { mediaEnabled, mediaUrl, shapeMedia, loadMediaList, cleanMediaIds } from './media.js';
 
 const MIN_SCHEDULE = 10 * 60;        // Facebook chỉ nhận hẹn giờ cách hiện tại ít nhất 10 phút
@@ -100,6 +100,112 @@ export async function listContent(request, env, user) {
   if (q.get('page_id')) items = items.filter((i) => i.page_id === q.get('page_id'));
   if (q.get('status')) items = items.filter((i) => i.status === q.get('status'));
   return json({ items, counts, can_create: user.role !== 'agent', can_approve: isManager(user), media_enabled: mediaEnabled(env) });
+}
+
+// ---------- Hành trình bài đăng (timeline story) ----------
+// 3 mốc cho từng bài: (1) nhân viên hoặc trợ lý AI soạn bài, (2) duyệt và lên lịch trên FarmBase Social,
+// (3) Facebook đăng thật (created_time đọc từ Graph API, lưu ở social_settings "fbt:<id bài>" vì không đổi nữa).
+const STORY_ACTIONS = ['post_created', 'post_submitted', 'post_updated', 'post_time_changed', 'post_rejected', 'post_scheduled', 'post_published',
+  'post_publish_failed', 'post_rescheduled', 'post_cancelled', 'ai_revised', 'api_post_created'];
+const FB_LOOKUP_MAX = 25;          // tối đa 25 bài hỏi Facebook mỗi lượt (giới hạn 50 lệnh gọi ngoài của gói miễn phí)
+const FB_MISS_RETRY = 6 * 3600;    // bài chưa thấy trên Facebook: 6 giờ sau mới hỏi lại
+
+async function fbPostTimes(env, rows, t) {
+  const want = rows.filter((r) => r.fb_post_id && (r.status === 'published' || (r.status === 'scheduled' && r.scheduled_at && r.scheduled_at <= t)));
+  const out = {};
+  if (!want.length) return out;
+  const keys = want.map((r) => `fbt:${r.id}`);
+  const { results } = await env.DB.prepare(`SELECT key, value FROM social_settings WHERE key IN (${keys.map(() => '?').join(',')})`).bind(...keys).all();
+  for (const x of results) { try { out[Number(x.key.slice(4))] = JSON.parse(x.value); } catch { /* bỏ qua */ } }
+  const todo = want.filter((r) => !out[r.id]?.t && !(out[r.id]?.miss && out[r.id].checked > t - FB_MISS_RETRY)).slice(0, FB_LOOKUP_MAX);
+  const byPage = {};
+  for (const r of todo) (byPage[r.page_id] ||= []).push(r);
+  const save = async (id, v) => {
+    out[id] = v;
+    await env.DB.prepare('INSERT INTO social_settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at')
+      .bind(`fbt:${id}`, JSON.stringify(v), t).run();
+  };
+  const toTs = (s) => (s ? Math.floor(Date.parse(String(s).replace(/([+-]\d{2})(\d{2})$/, '$1:$2')) / 1000) || null : null);
+  for (const [pageId, list] of Object.entries(byPage)) {
+    let token;
+    try { token = await pageToken(env, pageId); } catch { continue; }
+    const one = async (r) => {
+      try {
+        const d = await graph(env, r.fb_post_id, { fields: 'created_time', access_token: token });
+        const ts = toTs(d.created_time);
+        await save(r.id, ts ? { t: ts } : { miss: 1, checked: t });
+      } catch { await save(r.id, { miss: 1, checked: t }); }
+    };
+    try {
+      // Hỏi gộp nhiều bài một lần; có bài đã bị xóa trên Facebook thì cả lượt báo lỗi, khi đó hỏi từng bài.
+      const d = await graph(env, '', { ids: list.map((r) => r.fb_post_id).join(','), fields: 'created_time', access_token: token });
+      for (const r of list) {
+        const ts = toTs(d[r.fb_post_id]?.created_time);
+        await save(r.id, ts ? { t: ts } : { miss: 1, checked: t });
+      }
+    } catch { for (const r of list) await one(r); }
+  }
+  return out;
+}
+
+// GET /api/content/timeline?ids=1,2,3 : hành trình của tối đa 60 bài (chỉ bài thuộc Fanpage được giao).
+export async function contentTimeline(request, env, user) {
+  const allowed = await allowedPageIds(env, user);
+  const q = new URL(request.url).searchParams;
+  const want = [...new Set(String(q.get('ids') || '').split(',').map((x) => Number(x)).filter((x) => Number.isInteger(x) && x > 0))].slice(0, 60);
+  if (!want.length || !allowed.length) return json({ items: [] });
+  const { results } = await env.DB.prepare(`${SELECT} WHERE c.id IN (${want.map(() => '?').join(',')})`).bind(...want).all();
+  const rows = results.filter((r) => allowed.includes(r.page_id));
+  if (!rows.length) return json({ items: [] });
+  const ids = rows.map((r) => r.id);
+  const since = Math.min(...rows.map((r) => r.created_at)) - 120;
+  const marks = ids.map(() => '?').join(',');
+  const { results: logs } = await env.DB.prepare(
+    `SELECT a.action, a.detail, a.created_at, a.user_id, COALESCE(u.name, u.email) AS user_name FROM social_audit_log a LEFT JOIN social_users u ON u.id = a.user_id
+     WHERE a.created_at >= ? AND a.action IN (${STORY_ACTIONS.map(() => '?').join(',')})
+       AND (json_extract(a.detail, '$.id') IN (${marks}) OR EXISTS (SELECT 1 FROM json_each(a.detail, '$.ids') WHERE json_each.value IN (${marks})))
+     ORDER BY a.created_at, a.id LIMIT 2000`
+  ).bind(since, ...STORY_ACTIONS, ...ids, ...ids).all();
+  const byPost = {};
+  for (const l of logs) {
+    let d = {};
+    try { d = JSON.parse(l.detail || '{}') || {}; } catch { d = {}; }
+    const targets = Array.isArray(d.ids) ? d.ids.map(Number) : [Number(d.id)];
+    for (const id of targets) if (ids.includes(id)) {
+      (byPost[id] ||= []).push({ action: l.action, at: l.created_at, by: l.user_name || null, ...(d.to !== undefined ? { to: d.to } : {}), ...(d.reason ? { reason: String(d.reason).slice(0, 200) } : {}), ...(d.message ? { error: String(d.message).slice(0, 200) } : {}), ...(d.key ? { key: String(d.key).slice(0, 80) } : {}) });
+    }
+  }
+  const t = now();
+  const fbt = await fbPostTimes(env, rows, t);
+  const items = rows.map((r) => {
+    const s = shape(r, t);
+    const ev = byPost[r.id] || [];
+    const ai = s.ai && !s.ai.manual && !r.created_by;
+    const api = ev.find((e) => e.action === 'api_post_created');
+    const created = { at: r.created_at, by: ai ? 'Trợ lý AI' : (s.created_by_name || null), source: ai ? 'ai' : api ? 'api' : 'staff', key: api?.key || null,
+      topic: s.ai?.topic_title || null, submitted_at: ev.find((e) => e.action === 'post_submitted')?.at || null };
+    // Mốc duyệt: lần duyệt gần nhất (đăng ngay, hẹn giờ hoặc đăng lỗi) còn hiệu lực.
+    // Nhật ký đã xếp theo thứ tự; hủy lịch sau lần duyệt cuối thì bài quay về nháp, mốc duyệt không còn.
+    const lastIdx = (acts) => ev.map((e) => acts.includes(e.action)).lastIndexOf(true);
+    const okI = lastIdx(['post_scheduled', 'post_published', 'post_publish_failed', 'post_rescheduled']);
+    const okEv = okI >= 0 ? ev[okI] : null;
+    const cancelledAfter = lastIdx(['post_cancelled']) > okI;
+    let approved = null;
+    if (okEv && !(cancelledAfter && !['scheduled', 'published'].includes(s.status))) {
+      approved = { at: okEv.at, by: okEv.by || s.approved_by_name || null, mode: okEv.action === 'post_published' ? 'now' : okEv.action === 'post_publish_failed' ? 'failed' : 'scheduled', scheduled_at: r.scheduled_at || null, error: okEv.error || null };
+    } else if (['scheduled', 'published'].includes(s.status) || r.approved_by) {
+      approved = { at: null, by: s.approved_by_name || null, mode: s.status === 'failed' ? 'failed' : r.scheduled_at ? 'scheduled' : 'now', scheduled_at: r.scheduled_at || null };
+    }
+    let facebook = null;
+    const f = fbt[r.id];
+    if (s.status === 'published') facebook = f?.t ? { at: f.t, confirmed: true } : { at: s.published_at || null, confirmed: false, missing: !!f?.miss };
+    else if (s.status === 'scheduled') facebook = { at: r.scheduled_at, upcoming: true };
+    return {
+      id: r.id, page_id: r.page_id, page_name: r.page_name, status: s.status, message: (r.message || '').slice(0, 300), fb_post_id: r.fb_post_id || null,
+      steps: { created, approved, facebook }, events: ev,
+    };
+  });
+  return json({ items });
 }
 
 // Prompt hình ảnh, video tạo từ khung Soạn bài (lưu trong ai_meta, cờ manual để không lẫn với bài trợ lý AI).
