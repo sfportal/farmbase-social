@@ -20,6 +20,7 @@ import * as assistant from './routes/assistant.js';
 import * as competitors from './routes/competitors.js';
 import * as videos from './routes/videos.js';
 import * as cowork from './routes/cowork.js';
+import * as dreq from './routes/design-requests.js';
 import * as openapi from './routes/openapi.js';
 
 // [method, mẫu đường dẫn, hàm, tùy chọn]
@@ -118,6 +119,20 @@ const ROUTES = [
   ['GET', '/api/api-keys', openapi.listApiKeys],
   ['POST', '/api/api-keys', openapi.createApiKey],
   ['POST', '/api/api-keys/:id/revoke', openapi.revokeApiKey],
+  ['GET', '/api/cowork/requests', dreq.coworkRequests, { machine: true }],
+  ['GET', '/api/cowork/requests/:id', dreq.coworkRequest, { machine: true }],
+  ['GET', '/api/cowork/requests/:id/zip/:type', dreq.coworkZip, { machine: true }],
+  ['POST', '/api/cowork/requests/:id/claim', dreq.coworkClaimReq, { machine: true }],
+  ['POST', '/api/cowork/requests/:id/files', dreq.coworkUploadReq, { machine: true }],
+  ['POST', '/api/cowork/requests/:id/submit', dreq.coworkSubmitReq, { machine: true }],
+  ['POST', '/api/cowork/requests/:id/release', dreq.coworkReleaseReq, { machine: true }],
+  ['GET', '/api/design-requests', dreq.listRequests],
+  ['POST', '/api/design-requests', dreq.createRequest],
+  ['PUT', '/api/design-requests/:id/zip', dreq.uploadZip],
+  ['POST', '/api/design-requests/:id/send', dreq.sendRequest],
+  ['POST', '/api/design-requests/:id/revise', dreq.reviseRequest],
+  ['POST', '/api/design-requests/:id/cancel', dreq.cancelRequest],
+  ['GET', '/api/design-requests/:id/zip/:type', dreq.downloadZip],
   ['GET', '/api/cowork-keys', cowork.listKeys],
   ['POST', '/api/cowork-keys', cowork.createKey],
   ['POST', '/api/cowork-keys/:id/revoke', cowork.revokeKey],

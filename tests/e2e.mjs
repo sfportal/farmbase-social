@@ -10,7 +10,7 @@ import { encryptSecret } from '../src/lib/crypto.js';
 // Máy chủ Facebook giả (cổng 8791, khớp FB_GRAPH_BASE trong wrangler.test.jsonc).
 const graphHits = [];
 const fakePost = (pageId, i) => ({
-  id: `${pageId}_${i}`, message: `Bài thử số ${i} của Trang ${pageId}\nDòng thứ hai`, created_time: new Date(Date.UTC(2026, 10, 18 - i)).toISOString(),
+  id: `${pageId}_${i}`, message: `Bài thử số ${i} của Trang ${pageId}\nDòng thứ hai`, created_time: new Date(Date.now() - (i + 1) * 86400e3).toISOString(),
   permalink_url: `https://www.facebook.com/${pageId}/posts/${i}`, status_type: 'added_photos',
   reactions: { data: [], summary: { total_count: 10 * i } }, comments: { data: [], summary: { total_count: i } }, shares: { count: i % 2 },
 });
@@ -135,7 +135,7 @@ const fakeGraph = createServer(async (req, res) => {
   }
   if (u.pathname.startsWith('/bai/')) { res.setHeader('content-type', 'text/html; charset=utf-8'); return res.end(`<html><body><nav>Menu</nav><article><h1>Kỹ thuật bón phân</h1><p>${'Bà con nên chia phân thành nhiều lần bón trong mùa mưa để cây hấp thu tốt hơn. '.repeat(6)}</p></article></body></html>`); }
   const vid = u.pathname.match(/^\/v[\d.]+\/(\d+)\/videos$/);
-  if (vid) return res.end(JSON.stringify({ data: [{ id: '5501', title: 'Video thăm vườn', description: 'Thăm vườn sầu riêng vùng 07', created_time: '2026-11-20T02:00:00+0000', permalink_url: `/${vid[1]}/videos/5501/`, picture: `${BASE}/icons/icon.svg` }] }));
+  if (vid) return res.end(JSON.stringify({ data: [{ id: '5501', title: 'Video thăm vườn', description: 'Thăm vườn sầu riêng vùng 07', created_time: new Date(Date.now() - 12 * 3600e3).toISOString(), permalink_url: `/${vid[1]}/videos/5501/`, picture: `${BASE}/icons/icon.svg` }] }));
   const m = u.pathname.match(/^\/v[\d.]+\/(\d+)\/posts$/);
   if (!m) { res.statusCode = 404; return res.end('{"error":{"message":"không có","code":100}}'); }
   if (u.searchParams.get('access_token') !== `ma-trang-${m[1]}`) { res.statusCode = 400; return res.end('{"error":{"message":"Mã truy cập không hợp lệ","code":190}}'); }
@@ -1079,7 +1079,8 @@ step('lịch đăng: gửi duyệt, từ chối, duyệt đăng ảnh, chọn Tr
     let m = await rpc(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'thu', version: '1' } });
     assert.equal(m.result.serverInfo.name, 'farmbase-thiet-ke');
     m = await rpc(2, 'tools/list', {});
-    assert.equal(m.result.tools.length, 7);
+    assert.equal(m.result.tools.length, 14);
+    assert.ok(['list_design_requests', 'get_design_request', 'claim_design_request', 'upload_request_file', 'submit_design_request', 'release_design_request', 'download_request_image'].every((n) => m.result.tools.some((t) => t.name === n)), 'công cụ yêu cầu thiết kế');
     m = await rpc(3, 'tools/call', { name: 'list_design_jobs', arguments: {} });
     assert.ok(JSON.parse(m.result.content[0].text).items.some((x) => x.id === job.id), m.result.content[0].text);
     m = await rpc(4, 'tools/call', { name: 'get_design_job', arguments: { job_id: job.id } });
@@ -1196,6 +1197,105 @@ step('lịch đăng: gửi duyệt, từ chối, duyệt đăng ảnh, chọn Tr
   assert.ok(!r.data.slots.some((x) => Math.abs(x.at - first) < 90 * 60), 'khung đã có bài không còn gợi ý');
   assert.deepEqual((await owner.req('/api/content/free-slots?page_ids=khong-co')).data.slots, []);
   step('liên kết đã có bài ở Fanpage nào, gợi ý 3 khung giờ còn trống trong 5 ngày tới');
+}
+
+// 10f5. Yêu cầu thiết kế theo ngày: nhân sự gửi prompt, zip tài nguyên, zip mẫu; Cowork nhận, giao; giới hạn số lần theo nhân sự
+{
+  const cw = (key, path, opts = {}) => fetch(`${BASE}${path}`, { method: opts.method || 'GET', headers: { ...(key ? { authorization: `Bearer ${key}` } : {}), ...(opts.type ? { 'content-type': opts.type } : opts.body ? { 'content-type': 'application/json' } : {}) }, body: opts.raw || (opts.body ? JSON.stringify(opts.body) : undefined) });
+  const cj = async (...a) => { const x = await cw(...a); return { status: x.status, data: await x.json() }; };
+  const zip = Buffer.from('504b0506000000000000000000000000000000000000', 'hex'); // zip rỗng hợp lệ
+  const putZip = (who, id, type, name = 'tai-nguyen.zip', body = zip) => fetch(`${BASE}/api/design-requests/${id}/zip?type=${type}&name=${encodeURIComponent(name)}`, { method: 'PUT', headers: { cookie: who.cookie, origin: BASE, 'content-type': 'application/zip' }, body }).then(async (x) => ({ status: x.status, data: await x.json() }));
+  r = await owner.req('/api/design-requests?mine=1');
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.ok(r.data.quota.on && r.data.quota.limit === 5 && r.data.quota.left === 5 && r.data.quota.times.join() === '11:30,14:30', JSON.stringify(r.data.quota));
+  assert.ok((await owner.req('/api/auth/me')).data.user.design_req.on, 'Chủ hệ thống mặc định bật');
+  r = await owner.req('/api/design-requests', { method: 'POST', body: { page_id: '111', kind: 'image', want: 2, prompt: 'ngắn' } });
+  assert.equal(r.status, 400, 'prompt quá ngắn');
+  r = await owner.req('/api/design-requests', { method: 'POST', body: { page_id: '111', kind: 'image', want: 2, prompt: 'Ảnh 4:5 vườn sầu riêng buổi sáng, tiêu đề Ghi nhật ký mỗi ngày' } });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  const rid = r.data.id;
+  assert.match(r.data.code, /^YC-\d{4}$/);
+  assert.equal((await putZip(owner, rid, 'resource', 'anh.png')).status, 400, 'chỉ nhận .zip');
+  r = await putZip(owner, rid, 'resource');
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal((await putZip(owner, rid, 'sample', 'mau.zip')).status, 200);
+  r = await owner.req('/api/design-requests?mine=1');
+  assert.equal(r.data.quota.left, 5, 'bản nháp chưa tính lần');
+  const key = (await owner.req('/api/cowork-keys', { method: 'POST', body: { name: 'Mac yêu cầu thiết kế' } })).data.key;
+  assert.match(key, /^fbc_/);
+  r = await cj(key, '/api/cowork/requests');
+  assert.ok(!r.data.items.some((x) => x.id === rid), 'bản nháp chưa đến Cowork');
+  r = await owner.req(`/api/design-requests/${rid}/send`, { method: 'POST' });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.quota.left, 4);
+  assert.equal((await owner.req(`/api/design-requests/${rid}/send`, { method: 'POST' })).status, 409, 'không gửi lại 2 lần');
+  assert.equal((await cj(null, '/api/cowork/requests')).status, 401);
+  assert.equal((await owner.req('/api/cowork/requests')).status, 401, 'cookie không dùng cho API Cowork');
+  r = await cj(key, '/api/cowork/requests');
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const it = r.data.items.find((x) => x.id === rid);
+  assert.ok(it && it.has_resource && it.has_sample && it.page.id === '111' && it.excerpt.includes('sầu riêng'), JSON.stringify(r.data));
+  r = await cj(key, `/api/cowork/requests/${rid}`);
+  assert.ok(r.data.resource_zip_url && r.data.sample_zip_url && r.data.brand.colors.primary === '#084C46' && r.data.request.prompt.includes('nhật ký'), JSON.stringify(r.data).slice(0, 300));
+  let z = await cw(key, `/api/cowork/requests/${rid}/zip/resource`);
+  assert.equal(z.status, 200);
+  assert.equal(Buffer.from(await z.arrayBuffer()).length, zip.length, 'tải đúng file zip');
+  z = await fetch(`${BASE}/api/design-requests/${rid}/zip/sample`, { headers: { cookie: owner.cookie } });
+  assert.equal(z.status, 200, 'nhân sự tải lại zip mẫu');
+  assert.equal((await cj(key, `/api/cowork/requests/${rid}/files?label=A`, { method: 'POST', raw: png, type: 'image/png' })).status, 409, 'phải nhận việc trước');
+  assert.equal((await cj(key, `/api/cowork/requests/${rid}/claim`, { method: 'POST' })).status, 200);
+  assert.equal((await owner.req(`/api/design-requests/${rid}/cancel`, { method: 'POST' })).status, 409, 'Cowork đang làm thì không hủy');
+  assert.equal((await cj(key, `/api/cowork/requests/${rid}/submit`, { method: 'POST', body: { note: 'x' } })).status, 400, 'chưa có file');
+  r = await cj(key, `/api/cowork/requests/${rid}/files?label=A&note=${encodeURIComponent('Ảnh Pexels')}`, { method: 'POST', raw: png, type: 'image/png' });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  assert.equal(r.data.media.page_id, '111', 'vào Kho ảnh của Trang');
+  r = await cj(key, `/api/cowork/requests/${rid}/submit`, { method: 'POST', body: { note: 'Ảnh thật vườn sầu riêng, chữ vàng.' } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  r = await owner.req('/api/design-requests?mine=1');
+  let mine = r.data.items.find((x) => x.id === rid);
+  assert.ok(mine.status === 'da_giao' && mine.files.length === 1 && mine.files[0].label === 'A' && mine.worker_note.includes('vườn') && mine.resource.name === 'tai-nguyen.zip', JSON.stringify(mine));
+  r = await owner.req(`/api/design-requests/${rid}/revise`, { method: 'POST', body: { note: 'Đổi tiêu đề sang màu trắng', want: 1 } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.quota.left, 3, 'yêu cầu sửa tính 1 lần');
+  r = await cj(key, '/api/cowork/requests');
+  assert.ok(r.data.items.some((x) => x.id === rid && x.round === 2 && x.request_note.includes('màu trắng')), JSON.stringify(r.data.items));
+  assert.equal((await cj(key, `/api/cowork/requests/${rid}/claim`, { method: 'POST' })).status, 200);
+  assert.equal((await cj(key, `/api/cowork/requests/${rid}/release`, { method: 'POST', body: { reason: 'Thiếu ảnh nguồn phù hợp' } })).status, 200);
+  r = await owner.req('/api/design-requests?mine=1');
+  mine = r.data.items.find((x) => x.id === rid);
+  assert.ok(mine.status === 'huy' && mine.worker_note.includes('Thiếu ảnh'), JSON.stringify(mine));
+
+  // Biên tập mặc định tắt; Chủ hệ thống bật, đặt 1 lần/ngày
+  r = await viewer.req('/api/design-requests');
+  assert.ok(r.status === 200 && !r.data.quota.on, JSON.stringify(r.data));
+  r = await viewer.req('/api/design-requests', { method: 'POST', body: { kind: 'image', want: 1, prompt: 'Ảnh thử của biên tập viên' } });
+  assert.equal(r.status, 403, 'chưa bật thì không gửi được');
+  const edId = (await owner.req('/api/users')).data.users.find((u) => u.email === 'bientap@example.test').id;
+  assert.equal((await viewer.req(`/api/users/${edId}`, { method: 'PATCH', body: { design_req: { on: true, limit: 9 } } })).status, 403);
+  r = await owner.req(`/api/users/${edId}`, { method: 'PATCH', body: { design_req: { on: true, limit: 1 } } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  r = await owner.req('/api/users');
+  assert.deepEqual(r.data.users.find((u) => u.id === edId).design_req, { on: true, limit: 1 });
+  r = await viewer.req('/api/design-requests', { method: 'POST', body: { page_id: '111', kind: 'video', want: 1, prompt: 'Video thử Trang không được giao' } });
+  assert.ok([400, 404].includes(r.status), 'không gắn Trang không được giao');
+  r = await viewer.req('/api/design-requests', { method: 'POST', body: { page_id: '222', kind: 'video', want: 1, prompt: 'Video 9:16 giới thiệu nhật ký điện tử' } });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  const vid = r.data.id;
+  assert.equal((await viewer.req(`/api/design-requests/${vid}/send`, { method: 'POST' })).status, 200);
+  r = await viewer.req('/api/design-requests', { method: 'POST', body: { kind: 'image', want: 1, prompt: 'Lần thứ hai trong ngày của biên tập' } });
+  assert.equal(r.status, 429, 'quá số lần trong ngày: ' + JSON.stringify(r.data));
+  assert.equal((await viewer.req('/api/design-requests')).data.quota.left, 0);
+  assert.equal((await viewer.req(`/api/design-requests/${rid}/cancel`, { method: 'POST' })).status, 404, 'không hủy yêu cầu của người khác');
+  r = await viewer.req('/api/design-requests');
+  assert.ok(!r.data.can_all && r.data.items.every((x) => x.user.id === edId), 'biên tập chỉ thấy yêu cầu của mình');
+  r = await owner.req('/api/design-requests');
+  assert.ok(r.data.can_all && r.data.items.some((x) => x.id === vid), 'Chủ hệ thống thấy tất cả');
+  assert.equal((await viewer.req(`/api/design-requests/${vid}/cancel`, { method: 'POST' })).status, 200);
+  r = await cj(key, '/api/cowork/requests');
+  assert.ok(!r.data.items.some((x) => x.id === vid), 'đã hủy thì không đến Cowork');
+  r = await owner.req('/api/audit?limit=200');
+  assert.ok(['design_req_sent', 'design_req_revise', 'design_req_cancelled', 'cowork_req_delivered', 'cowork_req_released'].every((a) => r.data.entries.some((e) => e.action === a)), 'ghi nhật ký yêu cầu thiết kế');
+  step('yêu cầu thiết kế: gửi prompt kèm zip, Cowork nhận, tải hình, giao, yêu cầu sửa, trả việc, giới hạn số lần theo nhân sự, đúng quyền');
 }
 
 // 10g. Kho ảnh, video theo Fanpage; chọn model Claude; tương tác 7/15/30 ngày; cân chỉnh tỷ trọng; thay bộ mẫu
@@ -1411,9 +1511,9 @@ for (const [label, viewport] of [['may-tinh', { width: 1366, height: 860 }], ['d
   await page.fill('#password', NEW_ADMIN_PW);
   await page.click('button.btn');
   await page.waitForSelector('.stat');
-  for (const route of ['tong-quan', 'hop-thu', 'lich-dang', 'quy-dinh', 'fanpage', 'bai-dang', 'bao-cao', 'quang-cao', 'nguon-noi-dung', 'video-tham-khao', 'doi-thu', 'chu-de', 'tro-ly', 'kho-media', 'anh-thanh-prompt', 'nhan-vien', 'nhat-ky', 'ket-noi-api', 'tai-khoan']) {
+  for (const route of ['tong-quan', 'hop-thu', 'lich-dang', 'quy-dinh', 'fanpage', 'bai-dang', 'bao-cao', 'quang-cao', 'nguon-noi-dung', 'video-tham-khao', 'doi-thu', 'chu-de', 'tro-ly', 'kho-media', 'anh-thanh-prompt', 'yeu-cau-thiet-ke', 'nhan-vien', 'nhat-ky', 'ket-noi-api', 'tai-khoan']) {
     await page.goto(`${BASE}/#/${route}`);
-    await page.waitForTimeout(['bai-dang', 'lich-dang', 'quang-cao', 'bao-cao', 'nguon-noi-dung', 'video-tham-khao', 'doi-thu', 'chu-de', 'tro-ly', 'kho-media'].includes(route) ? 1200 : 500);
+    await page.waitForTimeout(['bai-dang', 'lich-dang', 'quang-cao', 'bao-cao', 'nguon-noi-dung', 'video-tham-khao', 'doi-thu', 'chu-de', 'tro-ly', 'kho-media', 'yeu-cau-thiet-ke'].includes(route) ? 1200 : 500);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     assert.ok(overflow <= 1, `${label} ${route}: tràn ngang ${overflow}px`);
     await page.screenshot({ path: `test-output/${label}-${route}.png`, fullPage: true });

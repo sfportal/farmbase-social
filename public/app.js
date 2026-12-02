@@ -133,6 +133,7 @@ function navItems() {
     ...(staff ? [{ r: 'tro-ly', label: 'Trợ lý AI', ic: 'ai', sec: 'Nội dung' }, { r: 'chu-de', label: 'Chủ đề nội dung', ic: 'topic', sec: 'Nội dung' }, { r: 'kho-media', label: 'Kho ảnh, video', ic: 'media', sec: 'Nội dung' }, { r: 'nguon-noi-dung', label: 'Nguồn nội dung', ic: 'src', sec: 'Nội dung' }, { r: 'video-tham-khao', label: 'Video tham khảo', ic: 'play', sec: 'Nội dung' }] : []),
     { r: 'thu-vien-prompt', href: '/prompt/', label: 'Thư viện prompt', ic: 'lib', sec: 'Nội dung' },
     ...(staff ? [{ r: 'anh-thanh-prompt', label: 'Ảnh, video thành prompt', ic: 'media', sec: 'Nội dung' }] : []),
+    ...(me.design_req?.on ? [{ r: 'yeu-cau-thiet-ke', label: 'Yêu cầu thiết kế', ic: 'ai', sec: 'Nội dung' }] : []),
     { r: 'bai-dang', label: 'Bài đăng', ic: 'post', sec: 'Hiệu quả' },
     { r: 'bao-cao', label: 'Báo cáo', ic: 'report', sec: 'Hiệu quả' },
     ...(staff ? [{ r: 'doi-thu', label: 'Theo dõi đối thủ', ic: 'spy', sec: 'Hiệu quả' }] : []),
@@ -207,7 +208,9 @@ function viewLogin() {
     try {
       const d = await api('/api/auth/login', { method: 'POST', quiet: true, body: { email: f.email.value, password: f.password.value } });
       me = d.user;
-      go(me.must_change_password ? 'doi-mat-khau' : 'tong-quan');
+      const dest = me.must_change_password ? 'doi-mat-khau' : 'tong-quan';
+      me = null; // tải lại /api/auth/me để có đủ quyền (yêu cầu thiết kế…)
+      go(dest);
     } catch (err) {
       document.getElementById('msg').innerHTML = `<div class="alert err">${esc(err.message)}</div>`;
       btn.disabled = false;
@@ -2108,6 +2111,7 @@ async function viewUsers() {
       u.status === 'disabled' ? '<span class="badge off">Đã vô hiệu</span>' : '',
       u.locked ? '<span class="badge err">Tạm khóa</span>' : '',
       u.must_change_password ? '<span class="badge warn">Chưa đổi mật khẩu</span>' : '',
+      u.design_req?.on ? `<span class="badge">Yêu cầu thiết kế ${u.design_req.limit}/ngày</span>` : '',
     ].join(' ');
     const pg = u.role === 'owner' ? 'Tất cả' : (u.page_ids.map((id) => esc(pageName[id] || id)).join(', ') || '<span class="muted">Chưa giao</span>');
     return `<tr><td><b>${esc(u.name || '–')}</b><div class="muted small">${esc(u.email)}</div>${badges}</td>
@@ -2133,6 +2137,10 @@ async function viewUsers() {
       ${pages.length > 1 ? '<label class="check"><input type="checkbox" id="u-all"> <b>Chọn tất cả</b></label>' : ''}
       ${pages.length ? pages.map((p) => `<label class="check"><input type="checkbox" data-pg value="${esc(p.id)}" ${u?.page_ids.includes(p.id) ? 'checked' : ''}>${esc(p.name)}</label>`).join('') : '<div class="muted small">Chưa có Fanpage nào được kết nối.</div>'}
       </div><div class="muted small" id="u-ownernote">Chủ hệ thống luôn thấy mọi Fanpage.</div>
+      ${u ? `<fieldset class="dqset"><legend>Yêu cầu thiết kế cho Cowork</legend>
+        <label class="check"><input type="checkbox" id="u-dq" ${u.design_req?.on ? 'checked' : ''}> Cho gửi yêu cầu thiết kế (prompt, zip tài nguyên, zip mẫu)</label>
+        <label for="u-dqn">Số lần gửi tối đa mỗi ngày</label><input id="u-dqn" type="number" min="1" max="20" value="${u.design_req?.limit || 5}" style="max-width:120px">
+        <div class="muted small">Cowork nhận việc lúc 11h30 và 14h30. Mỗi lần gửi mới hoặc yêu cầu sửa tính 1 lần.</div></fieldset>` : ''}
       <div id="umsg"></div>
       <div class="actions"><button type="button" class="btn ghost" data-cancel>Hủy</button><button class="btn">${u ? 'Lưu' : 'Tạo tài khoản'}</button></div>
     </form>`;
@@ -2155,6 +2163,7 @@ async function viewUsers() {
       try {
         if (u) {
           body.status = m.querySelector('#u-status').value;
+          body.design_req = { on: m.querySelector('#u-dq').checked, limit: Number(m.querySelector('#u-dqn').value) || 5 };
           await api(`/api/users/${u.id}`, { method: 'PATCH', body });
           close(); toast('Đã lưu'); viewUsers();
         } else {
@@ -2196,6 +2205,7 @@ const ACTIONS = {
   assistant_run: 'Trợ lý AI chạy', assistant_settings: 'Cài đặt trợ lý AI, Cowork',
   cowork_key_created: 'Tạo mã kết nối Cowork', cowork_key_revoked: 'Thu hồi mã kết nối Cowork', cowork_claimed: 'Cowork nhận việc thiết kế', cowork_uploaded: 'Cowork tải hình thiết kế', cowork_delivered: 'Cowork giao hình thiết kế', cowork_released: 'Cowork trả việc thiết kế',
   design_requested: 'Gửi bài cho Cowork thiết kế', design_revise: 'Yêu cầu Cowork sửa hình', design_more: 'Yêu cầu Cowork thêm phương án', design_used: 'Gắn hình Cowork vào bài', design_cancelled: 'Hủy việc thiết kế', plan_regenerated: 'Lập lại kế hoạch tuần', ai_revised: 'AI viết lại theo góp ý',
+  design_req_sent: 'Gửi yêu cầu thiết kế cho Cowork', design_req_revise: 'Yêu cầu Cowork sửa thiết kế', design_req_cancelled: 'Hủy yêu cầu thiết kế', cowork_req_claimed: 'Cowork nhận yêu cầu thiết kế', cowork_req_uploaded: 'Cowork tải kết quả yêu cầu', cowork_req_delivered: 'Cowork giao yêu cầu thiết kế', cowork_req_released: 'Cowork trả yêu cầu thiết kế',
   pages_connected: 'Kết nối Fanpage', pages_connect_failed: 'Kết nối Fanpage lỗi', page_disconnected: 'Ngắt Fanpage',
 };
 
@@ -3321,6 +3331,106 @@ async function pickMedia(pageId, onPick) {
   });
 }
 
+// ---------- Yêu cầu thiết kế cho Cowork (theo ngày, mỗi nhân sự tối đa N lần) ----------
+const DREQ_CLS = { moi: 'warn', dang_lam: 'warn', da_giao: '', huy: 'off' };
+const fmtMB = (b) => (!b ? '' : b < 1048576 ? `${Math.max(1, Math.round(b / 1024))} KB` : `${(b / 1048576).toFixed(b < 10485760 ? 1 : 0)} MB`);
+// Lượt Cowork kế tiếp (giờ Việt Nam).
+function nextPickup(times) {
+  const vn = new Date(Date.now() + 7 * 3600e3);
+  const hm = vn.getUTCHours() * 60 + vn.getUTCMinutes();
+  for (const t of times) { const [h, m] = t.split(':').map(Number); if (h * 60 + m > hm) return `${t.replace(':', 'h')} hôm nay`; }
+  return `${times[0].replace(':', 'h')} ngày mai`;
+}
+let dreqMine = true;
+async function viewDesignRequests() {
+  layout('yeu-cau-thiet-ke', 'Yêu cầu thiết kế', 'Gửi prompt cho Cowork làm hình, video. Cowork nhận việc lúc 11h30 và 14h30 mỗi ngày.', '<div class="muted">Đang tải…</div>');
+  const d = await api(`/api/design-requests${dreqMine ? '?mine=1' : ''}`);
+  const q = d.quota;
+  const quota = !q.on
+    ? '<div class="alert warn">Tài khoản của Quý khách chưa được bật gửi yêu cầu thiết kế. Vui lòng liên hệ Chủ hệ thống (Nhân viên › Sửa).</div>'
+    : `<div class="dq"><div><b>Hôm nay còn ${q.left}/${q.limit} lần gửi</b><div class="muted small">Mỗi lần gửi mới hoặc yêu cầu sửa tính 1 lần. Lượt Cowork kế tiếp: ${nextPickup(q.times)}.</div></div></div>`;
+  const form = q.on && q.left > 0 ? `<div class="card"><h2>Gửi yêu cầu mới</h2>
+    <form id="dqf" novalidate>
+      <div class="grid2">
+        <div><label for="dq-page">Fanpage (tùy chọn)</label><select id="dq-page"><option value="">Không gắn Fanpage</option>${d.pages.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select>
+          <div class="muted small">Có chọn Fanpage thì hình, video Cowork làm xong vào luôn Kho ảnh, video của Trang.</div></div>
+        <div><label>Loại</label><div class="seg" id="dq-kind"><button type="button" class="on" data-k="image">Hình ảnh</button><button type="button" data-k="video">Video</button></div>
+          <label for="dq-want">Số phương án</label><select id="dq-want">${[1, 2, 3, 4].map((n) => `<option value="${n}" ${n === 2 ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+      </div>
+      <label for="dq-prompt">Prompt, yêu cầu làm hình, video</label>
+      <textarea id="dq-prompt" rows="7" maxlength="6000" placeholder="Ví dụ: Ảnh 4:5 vườn sầu riêng buổi sáng, tiêu đề &quot;Ghi nhật ký mỗi ngày&quot;, dùng ảnh trong file zip tài nguyên, làm theo bố cục của mẫu."></textarea>
+      <div class="grid2">
+        <div><label for="dq-res">File zip tài nguyên (tùy chọn)</label><input type="file" id="dq-res" accept=".zip,application/zip"><div class="muted small">Ảnh, video, logo dùng để làm. Tối đa 90 MB.</div></div>
+        <div><label for="dq-smp">File zip mẫu muốn làm tương tự (tùy chọn)</label><input type="file" id="dq-smp" accept=".zip,application/zip"><div class="muted small">Hình, video mẫu để Cowork làm theo. Tối đa 90 MB.</div></div>
+      </div>
+      <div id="dqmsg"></div>
+      <div class="actions"><button class="btn" id="dqsend">Gửi cho Cowork</button></div>
+    </form></div>` : '';
+  const item = (x) => `<div class="card dreq" id="yc-${x.id}">
+    <div class="row"><b>${esc(x.code)}</b><span class="badge ${DREQ_CLS[x.status] || ''}">${esc(x.status_label)}</span><span class="badge off">${x.kind === 'video' ? 'Video' : 'Hình ảnh'} · ${x.want} phương án</span>${x.round > 1 ? `<span class="badge off">Vòng ${x.round}</span>` : ''}<span class="grow"></span><span class="muted small">${esc(x.user.name)} · gửi ${fmtTime(x.sent_at)}</span></div>
+    ${x.page ? `<div class="muted small">Fanpage: ${esc(x.page.name)}</div>` : ''}
+    <div class="dprompt">${esc(x.prompt)}</div>
+    ${x.request_note ? `<div class="small"><b>Góp ý sửa:</b> ${esc(x.request_note)}</div>` : ''}
+    ${x.resource || x.sample ? `<div class="row small">${x.resource ? `<a href="/api/design-requests/${x.id}/zip/resource">Tài nguyên: ${esc(x.resource.name)} (${fmtMB(x.resource.size)})</a>` : ''}${x.sample ? `<a href="/api/design-requests/${x.id}/zip/sample">Mẫu: ${esc(x.sample.name)} (${fmtMB(x.sample.size)})</a>` : ''}</div>` : ''}
+    ${x.worker_note ? `<div class="alert ${x.status === 'huy' ? 'warn' : 'ok'} small">${esc(x.worker_note)}</div>` : ''}
+    ${x.files.length ? `<div class="mgrid sm">${x.files.map((f) => `<a class="mcard" href="${esc(f.url)}" target="_blank" rel="noopener"><div class="mth">${mediaThumb(f)}</div><div class="small mname">Vòng ${f.round} · ${esc(f.label)}</div>${f.note ? `<div class="muted small">${esc(f.note)}</div>` : ''}</a>`).join('')}</div>` : ''}
+    <div class="row">${x.status === 'moi' ? `<button class="btn ghost sm" data-dqcancel="${x.id}">Hủy yêu cầu</button>` : ''}${(x.status === 'da_giao' || x.status === 'huy') && x.sent_at && q.on && q.left > 0 && (x.user.id === me.id || d.can_all) ? `<button class="btn ghost sm" data-dqrev="${x.id}">Yêu cầu sửa, làm thêm</button>` : ''}</div>
+  </div>`;
+  document.getElementById('view').innerHTML = `<div class="card">${quota}</div>${form}
+    <div class="row" style="margin:6px 0 10px"><h2 style="margin:0">Yêu cầu đã gửi</h2><span class="grow"></span>${d.can_all ? `<div class="seg"><button type="button" data-mine="1" class="${dreqMine ? 'on' : ''}">Của tôi</button><button type="button" data-mine="0" class="${dreqMine ? '' : 'on'}">Tất cả</button></div>` : ''}</div>
+    ${d.items.length ? d.items.map(item).join('') : '<div class="card muted">Chưa có yêu cầu nào.</div>'}`;
+
+  document.querySelectorAll('[data-mine]').forEach((b) => (b.onclick = () => { dreqMine = b.dataset.mine === '1'; viewDesignRequests(); }));
+  let kind = 'image';
+  document.querySelectorAll('#dq-kind [data-k]').forEach((b) => (b.onclick = () => {
+    kind = b.dataset.k; document.querySelectorAll('#dq-kind [data-k]').forEach((x) => x.classList.toggle('on', x === b));
+    const w = document.getElementById('dq-want'); if (w) w.value = kind === 'video' ? '1' : '2';
+  }));
+  const f = document.getElementById('dqf');
+  if (f) f.onsubmit = async (e) => {
+    e.preventDefault();
+    const msg = document.getElementById('dqmsg'); const btn = document.getElementById('dqsend');
+    const say = (t, cls = 'muted') => (msg.innerHTML = `<div class="${cls === 'err' ? 'alert err' : 'muted small'}">${esc(t)}</div>`);
+    const prompt = document.getElementById('dq-prompt').value.trim();
+    if (prompt.length < 10) return say('Vui lòng ghi prompt, yêu cầu ít nhất 10 ký tự', 'err');
+    const zips = [['resource', document.getElementById('dq-res').files[0]], ['sample', document.getElementById('dq-smp').files[0]]].filter((z) => z[1]);
+    for (const [, z] of zips) {
+      if (!/\.zip$/i.test(z.name)) return say(`"${z.name}" không phải file .zip`, 'err');
+      if (z.size > 90 * 1048576) return say(`"${z.name}" quá 90 MB`, 'err');
+    }
+    btn.disabled = true;
+    try {
+      say('Đang tạo yêu cầu…');
+      const r = await api('/api/design-requests', { method: 'POST', body: { page_id: document.getElementById('dq-page').value || null, kind, want: Number(document.getElementById('dq-want').value), prompt } });
+      for (const [type, z] of zips) {
+        say(`Đang tải ${z.name} (${fmtMB(z.size)})…`);
+        const res = await fetch(`/api/design-requests/${r.id}/zip?type=${type}&name=${encodeURIComponent(z.name)}`, { method: 'PUT', credentials: 'same-origin', headers: { 'content-type': 'application/zip' }, body: z });
+        const j = await res.json().catch(() => ({}));
+        if (!res.ok) { await api(`/api/design-requests/${r.id}/cancel`, { method: 'POST' }).catch(() => {}); throw new Error(j.error || 'Tải file zip lỗi, vui lòng thử lại'); }
+      }
+      await api(`/api/design-requests/${r.id}/send`, { method: 'POST' });
+      toast(`Đã gửi ${r.code}. Cowork nhận việc lúc ${nextPickup(q.times)}.`);
+      viewDesignRequests();
+    } catch (err) { say(err.message, 'err'); btn.disabled = false; }
+  };
+  document.querySelectorAll('[data-dqcancel]').forEach((b) => (b.onclick = async () => {
+    if (!(await confirmBox('Hủy yêu cầu?', 'Cowork sẽ không làm yêu cầu này. Lần đã gửi hôm nay không được hoàn lại.', 'Hủy yêu cầu', true))) return;
+    try { await api(`/api/design-requests/${b.dataset.dqcancel}/cancel`, { method: 'POST' }); toast('Đã hủy'); viewDesignRequests(); } catch (e) { toast(e.message); }
+  }));
+  document.querySelectorAll('[data-dqrev]').forEach((b) => (b.onclick = () => modal(`<h2>Yêu cầu sửa, làm thêm</h2>
+    <label for="rv-note">Cần sửa gì, làm thêm gì</label><textarea id="rv-note" rows="5" maxlength="2000"></textarea>
+    <label for="rv-want">Số phương án</label><select id="rv-want">${[1, 2, 3, 4].map((n) => `<option>${n}</option>`).join('')}</select>
+    <div class="muted small">Tính 1 lần gửi trong ngày. Hôm nay còn ${q.left} lần.</div><div id="rvmsg"></div>
+    <div class="actions"><button class="btn ghost" data-close>Hủy</button><button class="btn" id="rvok">Gửi cho Cowork</button></div>`,
+  (m, close) => {
+    m.querySelector('[data-close]').onclick = close;
+    m.querySelector('#rvok').onclick = async () => {
+      try { await api(`/api/design-requests/${b.dataset.dqrev}/revise`, { method: 'POST', body: { note: m.querySelector('#rv-note').value, want: Number(m.querySelector('#rv-want').value) } }); close(); toast('Đã gửi yêu cầu sửa'); viewDesignRequests(); }
+      catch (e) { m.querySelector('#rvmsg').innerHTML = `<div class="alert err">${esc(e.message)}</div>`; }
+    };
+  })));
+}
+
 async function render() {
   const seq = ++navSeq;
   const { path, q } = parseHash();
@@ -3341,6 +3451,7 @@ async function render() {
       case 'chu-de': return me.role !== 'agent' ? await viewTopics(q) : go('tong-quan');
       case 'tro-ly': return me.role !== 'agent' ? await viewAssistant() : go('tong-quan');
       case 'kho-media': return me.role !== 'agent' ? await viewMedia(q) : go('tong-quan');
+      case 'yeu-cau-thiet-ke': return await viewDesignRequests();
       case 'anh-thanh-prompt': return me.role !== 'agent' ? await viewMediaPrompt(q) : go('tong-quan');
       case 'quang-cao': return me.role === 'owner' || me.role === 'manager' ? await viewAds(q) : go('tong-quan');
       case 'lich-dang': return await viewCalendar(q);
