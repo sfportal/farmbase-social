@@ -1,0 +1,49 @@
+# Kiểm thử tự động (CI): chạy kiểm thử đơn vị và toàn luồng trên D1 cục bộ cho mỗi PR và mỗi lần push lên main.
+# Triển khai (CD) do Cloudflare Workers Builds đảm nhận khi main thay đổi; workflow này không triển khai, không cần khóa bí mật.
+name: Kiểm thử
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: kiem-thu-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  kiem-thu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Cài thư viện
+        run: |
+          npm ci
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+      - name: Kiểm thử đơn vị
+        run: node tests/unit.mjs
+      - name: Chạy Worker trên máy (D1, R2 cục bộ)
+        run: |
+          npm run dev > dev.log 2>&1 &
+          for i in $(seq 1 60); do curl -sf -o /dev/null http://localhost:8790/ && exit 0; sleep 3; done
+          cat dev.log; exit 1
+      - name: Kiểm thử toàn luồng và giao diện
+        run: node tests/e2e.mjs
+      - name: Nhật ký Worker khi lỗi
+        if: failure()
+        run: tail -200 dev.log
+      - name: Lưu ảnh chụp giao diện
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: anh-giao-dien
+          path: test-output/
+          if-no-files-found: ignore
+          retention-days: 7

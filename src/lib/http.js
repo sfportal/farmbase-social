@@ -40,6 +40,13 @@ export function clientIp(request) {
 
 export const now = () => Math.floor(Date.now() / 1000);
 
+// D1 chỉ nhận tối đa 100 tham số (?) mỗi câu lệnh: danh sách id dài phải chia thành từng phần.
+export function chunks(list, size = 90) {
+  const out = [];
+  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
+  return out;
+}
+
 export function isEmail(s) {
   return typeof s === 'string' && s.length <= 200 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s);
 }
