@@ -154,7 +154,8 @@ function sql(command) {
 }
 
 // Làm sạch D1 cục bộ và thêm 2 Fanpage giả để thử phân quyền.
-sql("DELETE FROM social_design_files; DELETE FROM social_design_jobs; DELETE FROM social_api_keys; DELETE FROM social_topic_suggestions; DELETE FROM social_plans; DELETE FROM social_knowledge; UPDATE social_content SET topic_id = NULL; DELETE FROM social_topics; DELETE FROM social_sources; DELETE FROM social_messages; DELETE FROM social_conversations; DELETE FROM social_settings; DELETE FROM social_content; DELETE FROM social_sessions; DELETE FROM social_user_pages; DELETE FROM social_oauth_states; DELETE FROM social_audit_log; DELETE FROM social_pages; DELETE FROM social_users;");
+// Chạy lại nhiều lần được: xóa cả dữ liệu do lần chạy trước tạo (giữ 11 đối thủ, mẫu quảng cáo có sẵn trong migration).
+sql("PRAGMA defer_foreign_keys = ON; DELETE FROM social_design_request_files; DELETE FROM social_design_requests; DELETE FROM social_media; DELETE FROM social_videos; DELETE FROM social_competitor_items WHERE source != 'manual' OR created_by IS NOT NULL OR competitor_id IN (SELECT id FROM social_competitors WHERE created_by IS NOT NULL); DELETE FROM social_competitors WHERE created_by IS NOT NULL; UPDATE social_competitors SET last_fetch_at = NULL, last_error = NULL, feed_url = NULL, feed_type = NULL; DELETE FROM social_design_files; DELETE FROM social_design_jobs; DELETE FROM social_api_keys; DELETE FROM social_topic_suggestions; DELETE FROM social_plans; DELETE FROM social_knowledge; UPDATE social_content SET topic_id = NULL; DELETE FROM social_topics; DELETE FROM social_sources; DELETE FROM social_messages; DELETE FROM social_conversations; DELETE FROM social_settings; DELETE FROM social_content; DELETE FROM social_sessions; DELETE FROM social_user_pages; DELETE FROM social_oauth_states; DELETE FROM social_audit_log; DELETE FROM social_pages; DELETE FROM social_users;");
 const KEY = 'khoa-thu-nghiem-chi-dung-tren-may';
 const encA = await encryptSecret('ma-trang-111', KEY);
 const encB = await encryptSecret('ma-trang-222', KEY);
@@ -1388,6 +1389,28 @@ step('lịch đăng: gửi duyệt, từ chối, duyệt đăng ảnh, chọn Tr
   assert.equal(r.data.prompt_suggestions.length, 0);
   assert.deepEqual(r.data.prompt_extra.map((x) => x.id), ['bs-01', 'bs-02']);
   step('kho ảnh, video theo Fanpage, chọn model Claude, tương tác 7/15/30 ngày, cân chỉnh tỷ trọng, thay bộ mẫu');
+}
+
+// Kho có hơn 100 file và lịch đăng gắn hơn 100 file: D1 chỉ nhận tối đa 100 tham số mỗi câu lệnh,
+// nên danh sách id phải chia nhỏ (lỗi thật 09/12/2026: Kho ảnh, video báo "Lỗi hệ thống" khi Trang có 138 file).
+{
+  const up = (i) => fetch(`${BASE}/api/media?name=nhieu-${i}.png&page_id=111`, { method: 'POST', headers: { cookie: owner.cookie, origin: BASE, 'content-type': 'image/png' }, body: png }).then((x) => x.json());
+  const many = [];
+  for (let i = 0; i < 125; i += 25) many.push(...(await Promise.all(Array.from({ length: 25 }, (_, k) => up(i + k)))).map((x) => x.media.id));
+  for (let i = 0; i < 110; i += 10) {
+    r = await owner.req('/api/content', { method: 'POST', body: { page_ids: ['111'], message: `Album nhiều ảnh ${i}`, media_ids: many.slice(i, i + 10), action: 'draft' } });
+    assert.equal(r.status, 201, JSON.stringify(r.data));
+  }
+  r = await owner.req('/api/media?page_id=111');
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.ok(r.data.items.length >= 125, 'hiện đủ file khi kho hơn 100 file');
+  assert.equal(r.data.items.filter((m) => m.used.length).length >= 110, true, 'biết file nào đã gắn bài');
+  r = await owner.req('/api/content');
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.ok(r.data.items.filter((c) => c.media?.length === 10).length >= 11, 'lịch đăng hiện ảnh của bài khi tổng hơn 100 file');
+  // Dọn bài thử để không đẩy bài khác khỏi lịch đăng ở bước giao diện
+  sql("DELETE FROM social_content WHERE message LIKE 'Album nhiều ảnh %'; DELETE FROM social_media WHERE name LIKE 'nhieu-%';");
+  step('kho ảnh, video hơn 100 file, lịch đăng gắn hơn 100 file');
 }
 
 // Theo dõi đối thủ: danh sách ban đầu, link Ad Library, dán link, AI phân tích, tự lấy website và tin báo, tổng hợp, đúng quyền

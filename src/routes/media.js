@@ -1,6 +1,6 @@
 // Ảnh, video tải lên cho bài đăng. File lưu trong R2 (binding MEDIA) với tên ngẫu nhiên;
 // đường dẫn /api/media/file/<tên> công khai để Facebook tải về khi đăng (tên dài, không đoán được).
-import { HttpError, json, now } from '../lib/http.js';
+import { HttpError, chunks, json, now } from '../lib/http.js';
 import { audit } from '../lib/audit.js';
 import { allowedPageIds, requireRole } from '../lib/auth.js';
 
@@ -77,8 +77,10 @@ export async function mediaFile(request, env, user, key) {
 // Kiểm tra danh sách id ảnh, video gửi kèm bài: tồn tại, tối đa 10 ảnh hoặc 1 video, không trộn ảnh và video.
 export async function loadMediaList(env, ids) {
   if (!ids?.length) return [];
-  const marks = ids.map(() => '?').join(',');
-  const { results } = await env.DB.prepare(`SELECT * FROM social_media WHERE id IN (${marks})`).bind(...ids).all();
+  const results = [];
+  for (const part of chunks(ids)) {
+    results.push(...(await env.DB.prepare(`SELECT * FROM social_media WHERE id IN (${part.map(() => '?').join(',')})`).bind(...part).all()).results);
+  }
   const byId = Object.fromEntries(results.map((m) => [m.id, m]));
   return ids.map((id) => byId[id]).filter(Boolean);
 }
@@ -124,12 +126,11 @@ export async function listMedia(request, env, user) {
   ).bind(...args).all();
   // Bài đang dùng từng file
   const used = {};
-  if (results.length) {
-    const marks = results.map(() => '?').join(',');
+  for (const part of chunks(results.map((m) => m.id))) {
     const { results: uses } = await env.DB.prepare(
       `SELECT j.value AS mid, c.id, c.status, c.scheduled_at, substr(c.message, 1, 80) AS line FROM social_content c, json_each(c.media_ids) j
-       WHERE c.media_ids IS NOT NULL AND j.value IN (${marks}) ORDER BY c.created_at DESC`
-    ).bind(...results.map((m) => m.id)).all();
+       WHERE c.media_ids IS NOT NULL AND j.value IN (${part.map(() => '?').join(',')}) ORDER BY c.created_at DESC`
+    ).bind(...part).all();
     for (const u of uses) (used[u.mid] ||= []).push({ id: u.id, status: u.status, scheduled_at: u.scheduled_at, line: u.line });
   }
   const total = await env.DB.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM social_media m WHERE ${pid ? 'm.page_id = ?' : 'm.page_id IS NULL'}`).bind(...(pid ? [pid] : [])).first();

@@ -37,3 +37,5 @@
 1. `npm run dev` (chạy nền), rồi `node tests/unit.mjs && node tests/e2e.mjs`.
 2. Xem ảnh trong `test-output/` (máy tính 1366, điện thoại 390).
 3. Commit tiếng Việt. `main` tự triển khai khi Worker đã nối GitHub.
+4. CI: GitHub Actions `.github/workflows/kiem-thu.yml` chạy kiểm thử đơn vị và toàn luồng cho mỗi PR và push lên `main`; CD: Cloudflare Workers Builds tự áp migration và triển khai `main`.
+5. D1 nhận tối đa 100 tham số mỗi câu lệnh: danh sách id có thể dài (file, bài) phải chia bằng `chunks()` trong `src/lib/http.js`.
