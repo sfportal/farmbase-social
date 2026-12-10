@@ -112,7 +112,7 @@ h2{font-size:15px;margin:18px 0 8px;font-weight:600;color:var(--mut)}h2:first-ch
 <aside id="side" class="glass">
  <div class="tabs" role="tablist"><button role="tab" id="t-wx" aria-selected="true">Thời tiết</button><button role="tab" id="t-al" aria-selected="false">Cảnh báo<span class="n" id="nAl" hidden></span></button><button role="tab" id="t-rp" aria-selected="false">Phản ánh<span class="n" id="nRp" hidden></span></button></div>
  <div class="pane" id="p-wx"></div><div class="pane" id="p-al" hidden></div><div class="pane" id="p-rp" hidden></div>
- <div class="mut" style="padding:8px 16px 12px;border-top:1px solid var(--line);font-size:11.5px">Hỗ trợ BVI: 0944 374 068 · Số liệu: Open-Meteo (CC BY 4.0), NASA GIBS, Esri, CARTO, AWS Terrain, geoBoundaries. Bản thử nghiệm: phản ánh lưu trên máy đang mở.</div>
+ <div class="mut" style="padding:8px 16px 12px;border-top:1px solid var(--line);font-size:11.5px">Hỗ trợ BVI: 0944 374 068 · Số liệu: Open-Meteo (CC BY 4.0), NASA GIBS, Esri, AWS Terrain, geoBoundaries. Bản thử nghiệm: phản ánh lưu trên máy đang mở.</div>
 </aside>
 <section id="layers" class="glass"><button class="btn" id="layToggle">Lớp bản đồ</button><div class="in">
  <h3>Nền bản đồ</h3><div class="tg" id="bases"></div>
@@ -154,9 +154,9 @@ const world=[[90,-60],[130,-60],[130,40],[90,40],[90,-60]];
 const map=new maplibregl.Map({container:'map',attributionControl:{compact:true},maxPitch:75,center:[108.4,12.95],zoom:5.2,pitch:0,bearing:0,
  style:{version:8,sources:{
   sat:{type:'raster',tiles:['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],tileSize:256,maxzoom:19,attribution:'Esri, Maxar, Earthstar'},
-  street:{type:'raster',tiles:CARTO('voyager'),tileSize:256,maxzoom:19,attribution:'© OpenStreetMap © CARTO'},
-  dark:{type:'raster',tiles:CARTO('dark_all'),tileSize:256,maxzoom:19,attribution:'© OpenStreetMap © CARTO'},
-  labels:{type:'raster',tiles:CARTO('voyager_only_labels'),tileSize:256,maxzoom:19},
+  street:{type:'raster',tiles:['https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}'],tileSize:256,maxzoom:19,attribution:'Esri, HERE, Garmin, © OpenStreetMap'},
+  dark:{type:'raster',tiles:['https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}'],tileSize:256,maxzoom:16,attribution:'Esri, HERE, Garmin'},
+  labels:{type:'raster',tiles:['https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}'],tileSize:256,maxzoom:19},
   dem:{type:'raster-dem',tiles:['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'],encoding:'terrarium',tileSize:256,maxzoom:13,attribution:'AWS Terrain Tiles'},
   dem2:{type:'raster-dem',tiles:['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'],encoding:'terrarium',tileSize:256,maxzoom:13},
   ndvi:{type:'raster',tiles:[`https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/MODIS_Terra_NDVI_8Day/default/${ndviDate}/GoogleMapsCompatible_Level9/{z}/{y}/{x}.png`],tileSize:256,maxzoom:9,attribution:'NASA GIBS'},
@@ -186,7 +186,7 @@ const BASES={sat:'Vệ tinh 3D',street:'Bản đồ',dark:'Nền tối'};let bas
 const OVS={wb:'Cân bằng nước 30 ngày',rain:'Mưa 7 ngày tới',ndvi:'Sức cây NDVI',wind:'Gió chuyển động',rep:'Phản ánh',terrain:'Địa hình 3D'};
 let ovOn=store.get('fb3_ovs',{wb:1,rain:0,ndvi:0,wind:RM?0:1,rep:1,terrain:1});
 function applyLayers(){const vis=(id,on)=>map.getLayer(id)&&map.setLayoutProperty(id,'visibility',on?'visible':'none');
- for(const b in BASES)vis(b,baseOn===b);vis('labels',baseOn==='sat');vis('wb',ovOn.wb);vis('rain',ovOn.rain);vis('ndvi',ovOn.ndvi);
+ for(const b in BASES)vis(b,baseOn===b);vis('labels',baseOn!=='street');vis('wb',ovOn.wb);vis('rain',ovOn.rain);vis('ndvi',ovOn.ndvi);
  map.setTerrain(ovOn.terrain?{source:'dem',exaggeration:1.6}:null);vis('hill',ovOn.terrain);
  document.querySelectorAll('.rmk').forEach(e=>e.style.display=ovOn.rep?'':'none');
  $('bases').innerHTML=Object.entries(BASES).map(([k,v])=>`<button data-b="${k}" aria-pressed="${baseOn===k}">${v}</button>`).join('');
