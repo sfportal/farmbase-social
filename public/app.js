@@ -1168,6 +1168,7 @@ function contentForm(pages, item, perms, pre) {
       <label>Ảnh hoặc video</label>
       ${perms.media_enabled
         ? `<div class="media-pick"><div class="media-list" id="mlist"></div>
+            <label class="check small" id="reelw" hidden><input type="checkbox" id="asreel"> Đăng dạng Reels (video dọc 9:16, dài 3 đến 90 giây)</label>
             <div class="row"><label class="btn ghost sm upl">Tải ảnh, video lên<input id="mfile" type="file" accept="image/jpeg,image/png,image/gif,image/webp,video/mp4,video/quicktime" multiple hidden></label><button type="button" class="btn ghost sm" id="mlib">Chọn từ kho</button></div>
             <div class="muted small">Tối đa 10 ảnh (mỗi ảnh 10 MB) hoặc 1 video MP4 (95 MB). Có ảnh hoặc video thì nội dung làm chú thích.</div><div id="mmsg"></div></div>`
         : '<div class="muted small">Chưa bật kho lưu ảnh, video. Tạm thời dán đường dẫn ảnh công khai bên dưới.</div>'}
@@ -1231,11 +1232,22 @@ function openContentForm(pages, item, perms, pre) {
     m.querySelector('[data-close]').onclick = close;
     const media = [...(item?.media || pre?.media || [])];
     const mlist = m.querySelector('#mlist');
+    let reelTouched = !!item;
+    const ar = m.querySelector('#asreel');
+    if (ar) { ar.checked = !!item?.as_reel; ar.onchange = () => { reelTouched = true; }; }
     const drawMedia = () => {
       if (!mlist) return;
       mlist.innerHTML = media.map((x, i) => `<div class="mi">${x.kind === 'video' ? `<video src="${esc(x.url)}" muted preload="metadata"></video><span class="tag">Video</span>` : `<img src="${esc(x.url)}" alt="">`}
         <button type="button" class="mx" data-mrm="${i}" aria-label="Bỏ file này">×</button></div>`).join('');
       mlist.querySelectorAll('[data-mrm]').forEach((b) => (b.onclick = () => { media.splice(Number(b.dataset.mrm), 1); drawMedia(); }));
+      // Có video thì hiện lựa chọn Reels; video dọc vừa thêm thì tự chọn sẵn.
+      const rw = m.querySelector('#reelw'); const vid = media.find((x) => x.kind === 'video');
+      if (rw) {
+        rw.hidden = !vid;
+        if (!vid) m.querySelector('#asreel').checked = false;
+        const v = vid && mlist.querySelector('video');
+        if (v && !reelTouched) v.addEventListener('loadedmetadata', () => { if (!reelTouched && v.videoHeight > v.videoWidth && v.duration <= 90) m.querySelector('#asreel').checked = true; }, { once: true });
+      }
     };
     drawMedia();
     const mfile = m.querySelector('#mfile');
@@ -1338,7 +1350,7 @@ function openContentForm(pages, item, perms, pre) {
       const act = b.dataset.act;
       const page_ids = pickedPages();
       const body = {
-        message: f.msg.value, link: f.lnk.value.trim(), image_url: f.img.value.trim(), media_ids: media.map((x) => x.id),
+        message: f.msg.value, link: f.lnk.value.trim(), image_url: f.img.value.trim(), media_ids: media.map((x) => x.id), as_reel: !!(m.querySelector('#asreel')?.checked && media.some((x) => x.kind === 'video')),
         scheduled_at: f.when.value ? Math.floor(new Date(f.when.value).getTime() / 1000) : null,
       };
       const am = readMp();
@@ -1381,7 +1393,7 @@ function openContentForm(pages, item, perms, pre) {
 function cardThumb(c) {
   const first = c.media?.[0];
   const n = c.media?.length || 0;
-  if (first) return `<div class="thumbw">${first.kind === 'video' ? `<video class="thumb" src="${esc(first.url)}" muted preload="metadata"></video>` : `<img class="thumb" src="${esc(first.url)}" alt="" loading="lazy">`}${first.kind === 'video' ? '<span class="tag">Video</span>' : n > 1 ? `<span class="tag">${n} ảnh</span>` : ''}</div>`;
+  if (first) return `<div class="thumbw">${first.kind === 'video' ? `<video class="thumb" src="${esc(first.url)}" muted preload="metadata"></video>` : `<img class="thumb" src="${esc(first.url)}" alt="" loading="lazy">`}${first.kind === 'video' ? `<span class="tag">${c.as_reel ? 'Reels' : 'Video'}</span>` : n > 1 ? `<span class="tag">${n} ảnh</span>` : ''}</div>`;
   return c.image_url ? `<img class="thumb" src="${esc(c.image_url)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '<div class="thumb empty"></div>';
 }
 

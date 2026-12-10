@@ -24,7 +24,12 @@ const fakeGraph = createServer(async (req, res) => {
     let raw = '';
     for await (const chunk of req) raw += chunk;
     const params = Object.fromEntries(new URLSearchParams(req.method === 'DELETE' ? u.search : raw));
-    const w = u.pathname.match(/^\/v[\d.]+\/(.+?)(?:\/(feed|photos|videos|messages|subscribed_apps|comments))?$/);
+    // Reels: Facebook tự lấy file theo header file_url ở máy chủ rupload
+    if (u.pathname.startsWith('/video-upload/')) {
+      graphWrites.push({ method: req.method, path: u.pathname, params: { file_url: req.headers.file_url }, token: (req.headers.authorization || '').replace('OAuth ', '') });
+      return res.end('{"success":true}');
+    }
+    const w = u.pathname.match(/^\/v[\d.]+\/(.+?)(?:\/(feed|photos|videos|video_reels|messages|subscribed_apps|comments))?$/);
     const pageId = w[1];
     const token = params.access_token;
     delete params.access_token;
@@ -35,6 +40,7 @@ const fakeGraph = createServer(async (req, res) => {
     fbSeq++;
     if (w[2] === 'subscribed_apps') return res.end('{"success":true}');
     if (w[2] === 'comments') return res.end(JSON.stringify({ id: `reply${fbSeq}` }));
+    if (w[2] === 'video_reels') return res.end(JSON.stringify(params.upload_phase === 'start' ? { video_id: `reel${fbSeq}`, upload_url: `https://rupload.facebook.com/video-upload/v27.0/reel${fbSeq}` } : { success: true }));
     if (w[2] === 'messages') {
       const rc = JSON.parse(params.recipient);
       return res.end(JSON.stringify({ recipient_id: rc.id || `psid-${rc.comment_id}`, message_id: `mid.out${fbSeq}` }));
@@ -502,6 +508,23 @@ r = await owner.req(`/api/content/${r.data.items[0].id}/approve`, { method: 'POS
 assert.equal(r.data.item.status, 'published', JSON.stringify(r.data));
 assert.equal(graphWrites[0].path, '/v27.0/222/videos');
 assert.ok(graphWrites[0].params.file_url.endsWith(vid.url));
+// Video đăng dạng Reels: mở phiên, Facebook lấy file theo file_url, kết thúc PUBLISHED kèm caption
+graphWrites.length = 0;
+r = await owner.req('/api/content', { method: 'POST', body: { page_ids: ['222'], message: 'Cây nhà tui biết nói', media_ids: [vid.id], as_reel: true, action: 'draft' } });
+assert.equal(r.status, 201);
+assert.equal(r.data.items[0].as_reel, true, 'lưu cờ Reels');
+const reelId = r.data.items[0].id;
+r = await owner.req(`/api/content/${reelId}`, { method: 'PATCH', body: { message: 'Cây nhà tui biết nói đó', media_ids: [vid.id] } });
+assert.equal(r.data.item.as_reel, true, 'sửa bài không gửi cờ thì giữ Reels');
+r = await owner.req(`/api/content/${reelId}/approve`, { method: 'POST', body: {} });
+assert.equal(r.data.item.status, 'published', JSON.stringify(r.data));
+assert.deepEqual(graphWrites.map((w) => w.path), ['/v27.0/222/video_reels', `/video-upload/v27.0/${graphWrites[2].params.video_id}`, '/v27.0/222/video_reels']);
+assert.equal(graphWrites[0].params.upload_phase, 'start');
+assert.ok(graphWrites[1].params.file_url.endsWith(vid.url) && graphWrites[1].token === 'ma-trang-222', 'rupload nhận file_url và mã Trang');
+assert.equal(graphWrites[2].params.upload_phase, 'finish');
+assert.equal(graphWrites[2].params.video_state, 'PUBLISHED');
+assert.equal(graphWrites[2].params.description, 'Cây nhà tui biết nói đó');
+assert.equal(r.data.item.fb_post_id, graphWrites[2].params.video_id);
 // Mã Trang hỏng: bài chuyển sang lỗi, có lý do
 const badEnc = await encryptSecret('ma-sai', KEY);
 sql(`INSERT INTO social_pages (id, name, status, access_token_enc, connected_at, updated_at) VALUES ('333','Fanpage Lỗi','active','${badEnc}',0,0);`);

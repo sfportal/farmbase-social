@@ -1,0 +1,8 @@
+# Trang quản trị nội bộ: không cho máy tìm kiếm lập chỉ mục.
+# Facebook (facebookexternalhit) được đọc file ảnh, video để đăng bài và Reels.
+User-agent: facebookexternalhit
+Allow: /api/media/file/
+Disallow: /
+
+User-agent: *
+Disallow: /
