@@ -2487,7 +2487,7 @@ const ACTIONS = {
   post_created: 'Soạn bài nháp', post_updated: 'Sửa bài', post_time_changed: 'Đổi giờ đăng', post_submitted: 'Gửi duyệt bài', post_rejected: 'Từ chối bài',
   post_published: 'Đăng bài lên Fanpage', post_scheduled: 'Hẹn giờ đăng bài', post_publish_failed: 'Đăng bài lỗi',
   post_cancelled: 'Hủy lịch đăng', post_rescheduled: 'Sửa bài hẹn giờ', page_style_updated: 'Thiết lập footer Fanpage', source_added: 'Thêm nguồn nội dung', competitor_added: 'Thêm đối thủ', sat_channel_added: 'Thêm kênh vệ tinh', sat_channel_updated: 'Sửa kênh vệ tinh', sat_channel_removed: 'Xóa kênh vệ tinh', sat_account_added: 'Thêm tài khoản kênh vệ tinh', sat_account_updated: 'Sửa tài khoản kênh vệ tinh', sat_account_removed: 'Xóa tài khoản kênh vệ tinh', sat_item_added: 'Thêm video kênh vệ tinh', sat_item_updated: 'Sửa video kênh vệ tinh', sat_item_removed: 'Xóa video kênh vệ tinh', sat_post_added: 'Ghi nhận video vệ tinh đã đăng', sat_post_updated: 'Cập nhật số liệu video vệ tinh', sat_post_removed: 'Xóa số liệu video vệ tinh', sat_link_added: 'Tạo liên kết đếm lượt bấm', sat_link_removed: 'Xóa liên kết đếm lượt bấm', competitor_updated: 'Sửa đối thủ', competitor_removed: 'Xóa đối thủ', competitor_item_added: 'Lưu quảng cáo, bài đối thủ', competitor_item_removed: 'Xóa mục đối thủ', competitors_fetched: 'Cập nhật dữ liệu đối thủ', competitor_report: 'AI tổng hợp đối thủ', video_keywords_updated: 'Sửa từ khóa video tham khảo', videos_fetched: 'Lấy video tham khảo', videos_searched: 'Tìm video YouTube', video_added: 'Lưu video tham khảo', source_removed: 'Bỏ nguồn nội dung', post_deleted: 'Xóa bài nháp',
-  media_uploaded: 'Tải ảnh/video lên', media_updated: 'Sửa thông tin ảnh/video', media_deleted: 'Xóa ảnh/video khỏi kho', ai_models_updated: 'Đổi model Claude', prompt_accepted: 'Thêm prompt bổ sung', prompt_dismissed: 'Bỏ qua prompt đề xuất', rules_updated: 'Sửa quy định đăng bài', ai_written: 'AI viết bài', ai_media_prompt: 'AI tạo prompt hình ảnh, video', media_to_prompt: 'Ảnh, video thành prompt', prompt_extra_added: 'Lưu prompt bổ sung', api_key_created: 'Tạo mã API', api_key_revoked: 'Thu hồi mã API', api_post_created: 'API tạo bài chờ duyệt', api_knowledge_added: 'API thêm tài liệu kiến thức',
+  media_uploaded: 'Tải ảnh/video lên', media_updated: 'Sửa thông tin ảnh/video', media_deleted: 'Xóa ảnh/video khỏi kho', ai_models_updated: 'Đổi model Claude', prompt_accepted: 'Thêm prompt bổ sung', prompt_dismissed: 'Bỏ qua prompt đề xuất', rules_updated: 'Sửa quy định đăng bài', ai_written: 'AI viết bài', ai_media_prompt: 'AI tạo prompt hình ảnh, video', media_to_prompt: 'Ảnh, video thành prompt', prompt_extra_added: 'Lưu prompt bổ sung', api_key_created: 'Tạo mã API', api_key_revoked: 'Thu hồi mã API', api_post_created: 'API tạo bài chờ duyệt', api_knowledge_added: 'API thêm tài liệu kiến thức', api_media_uploaded: 'API tải ảnh/clip vào Kho', api_post_updated: 'API sửa bài chờ duyệt',
   inbox_replied: 'Trả lời khách', autoreply_updated: 'Sửa tự trả lời bình luận',
   topics_seeded: 'Nạp bộ chủ đề mẫu', topics_replaced: 'Thay bộ chủ đề mẫu', topic_created: 'Thêm chủ đề', topic_updated: 'Sửa chủ đề', topic_deleted: 'Xóa chủ đề', page_brief_updated: 'Sửa hồ sơ Fanpage',
   knowledge_added: 'Nạp tài liệu', knowledge_updated: 'Sửa tài liệu kiến thức', knowledge_deleted: 'Xóa kiến thức', suggestion_accepted: 'Chấp nhận đề xuất chủ đề', suggestion_dismissed: 'Bỏ qua đề xuất chủ đề',
@@ -3111,9 +3111,9 @@ async function viewApi() {
   const base = location.origin;
   const pname = (id) => d.pages.find((p) => p.id === id)?.name || id;
   v.innerHTML = `<section class="card"><h2>Tạo mã API</h2>
-      <p class="small">Mã API chỉ đọc dữ liệu hoặc tạo bài ở trạng thái <b>chờ duyệt</b>. Mã không đăng bài, không duyệt bài, không gửi tin nhắn và không xóa dữ liệu. Mỗi mã chỉ hiện một lần; mất mã thì thu hồi và tạo mã mới.</p>
+      <p class="small">Mã API chỉ đọc dữ liệu, tải ảnh/clip vào Kho hoặc tạo bài ở trạng thái <b>nháp, chờ duyệt</b> (kể cả Reels, giờ hẹn). Mã không đăng bài, không duyệt bài, không gửi tin nhắn và không xóa dữ liệu. Mỗi mã chỉ hiện một lần; mất mã thì thu hồi và tạo mã mới.</p>
       <label for="akname">Tên mã (phần mềm hoặc đối tác dùng mã)</label><input id="akname" maxlength="80" placeholder="Ví dụ: n8n văn phòng, Claude Code của nhóm nội dung">
-      <label for="akscope">Quyền</label><select id="akscope"><option value="api_read">Chỉ đọc: Fanpage, bài đăng, chủ đề, kho kiến thức</option><option value="api_write">Đọc và tạo bài chờ duyệt, thêm tài liệu vào kho kiến thức</option></select>
+      <label for="akscope">Quyền</label><select id="akscope"><option value="api_read">Chỉ đọc: Fanpage, bài đăng, chủ đề, kho kiến thức</option><option value="api_write">Đọc, tải ảnh/clip vào Kho, tạo bài chờ duyệt (Reels, hẹn giờ), thêm tài liệu</option></select>
       <div class="small" style="margin-top:10px">Fanpage được dùng <span class="muted">(không chọn Trang nào = mọi Trang)</span></div>
       <div class="akpages">${d.pages.map((p) => `<label class="check"><input type="checkbox" value="${esc(p.id)}" data-akpage> ${esc(p.name)}</label>`).join('') || '<div class="muted small">Chưa có Fanpage.</div>'}</div>
       <div class="actions"><button class="btn" id="aknew">Tạo mã API</button></div><div id="akout"></div></section>
@@ -3131,15 +3131,27 @@ async function viewApi() {
         <tr><td><code>GET /api/v1/posts/{id}</code></td><td>Xem một bài</td><td>Đọc</td></tr>
         <tr><td><code>GET /api/v1/topics?page_id=</code></td><td>Chủ đề nội dung</td><td>Đọc</td></tr>
         <tr><td><code>GET /api/v1/knowledge?page_id=</code></td><td>Kho kiến thức</td><td>Đọc</td></tr>
-        <tr><td><code>POST /api/v1/posts</code> {page_id, message, link, scheduled_at}</td><td>Tạo bài chờ duyệt</td><td>Ghi</td></tr>
+        <tr><td><code>GET /api/v1/slots?page_id=&amp;days=&amp;n=</code></td><td>Gợi ý giờ đăng còn trống</td><td>Đọc</td></tr>
+        <tr><td><code>GET /api/v1/media?page_id=&amp;kind=video</code></td><td>Ảnh, clip trong Kho của Trang</td><td>Đọc</td></tr>
+        <tr><td><code>POST /api/v1/media?page_id=&amp;name=</code> (thân là file, Content-Type video/mp4…)</td><td>Tải ảnh (10 MB), clip (95 MB) vào Kho</td><td>Ghi</td></tr>
+        <tr><td><code>POST /api/v1/media/import</code> {page_id, url, name}</td><td>Nhập ảnh, clip từ link https (clip 300 MB)</td><td>Ghi</td></tr>
+        <tr><td><code>POST /api/v1/posts</code> {page_id, message, media_ids, as_reel, scheduled_at, action}</td><td>Tạo bài chờ duyệt (action=draft: nháp), kèm clip, Reels, giờ hẹn</td><td>Ghi</td></tr>
+        <tr><td><code>POST /api/v1/posts/batch</code> {posts: [...]}</td><td>Tạo tối đa 20 bài một lần</td><td>Ghi</td></tr>
+        <tr><td><code>PATCH /api/v1/posts/{id}</code></td><td>Sửa bài nháp, chờ duyệt do mã tạo</td><td>Ghi</td></tr>
+        <tr><td><code>POST /api/v1/posts/{id}/submit</code></td><td>Gửi duyệt bài nháp</td><td>Ghi</td></tr>
         <tr><td><code>POST /api/v1/knowledge</code> {page_id, title, body, url}</td><td>Thêm tài liệu kiến thức</td><td>Ghi</td></tr>
       </tbody></table></div>
       <div class="pre small codeblk">curl ${esc(base)}/api/v1/pages -H "Authorization: Bearer fbk_…"</div>
+      <div class="small">Đăng một clip Reels chờ duyệt, hẹn 19h30 (giờ Việt Nam):</div>
+      <div class="pre small codeblk">curl -X POST "${esc(base)}/api/v1/media?page_id=ID_TRANG&amp;name=clip1.mp4" -H "Authorization: Bearer fbk_…" -H "Content-Type: video/mp4" --data-binary @clip1.mp4
+curl -X POST ${esc(base)}/api/v1/posts -H "Authorization: Bearer fbk_…" -H "Content-Type: application/json" \
+  -d '{"page_id":"ID_TRANG","message":"Chú thích clip","media_ids":[ID_FILE],"as_reel":true,"scheduled_at":"2026-12-12T19:30"}'</div>
       <h3>MCP (cho Claude và tác tử AI)</h3>
-      <p class="small">Địa chỉ máy chủ MCP (Streamable HTTP): <code>${esc(base)}/api/mcp</code>. Công cụ: list_pages, list_posts, get_post, list_topics, list_knowledge, create_post, add_knowledge (hai công cụ cuối cần mã quyền ghi).</p>
+      <p class="small">Địa chỉ máy chủ MCP (Streamable HTTP): <code>${esc(base)}/api/mcp</code>. Công cụ đọc: list_pages, list_posts, get_post, list_topics, list_knowledge, list_media, suggest_times. Công cụ ghi (cần mã quyền ghi): import_media, create_post, create_posts, update_post, submit_post, add_knowledge.</p>
+      <p class="small">Cowork trên Mac: tiện ích <a href="/cowork/farmbase-thiet-ke.mcpb" download>FarmBase Thiết kế và Đăng bài 1.2</a> có thêm các công cụ <code>fb_*</code> (tải clip từ thư mục trên máy, tạo bài Reels chờ duyệt, hẹn giờ). Cài lại tiện ích, dán mã API quyền ghi vào ô "Mã API đăng bài"; thêm skill <a href="/cowork/farmbase-dang-clip.zip" download>farmbase-dang-clip</a> để Cowork làm đúng quy trình.</p>
       <div class="small">Claude Code:</div><div class="pre small codeblk">claude mcp add --transport http farmbase-social ${esc(base)}/api/mcp --header "Authorization: Bearer fbk_…"</div>
       <div class="small">Claude Desktop (thêm vào claude_desktop_config.json):</div><div class="pre small codeblk">${esc(JSON.stringify({ mcpServers: { 'farmbase-social': { command: 'npx', args: ['-y', 'mcp-remote', `${base}/api/mcp`, '--header', 'Authorization: Bearer fbk_…'] } } }, null, 2))}</div>
-      <p class="muted small">Mọi bài tạo qua API, MCP hiện ở Lịch đăng với trạng thái Chờ duyệt; thao tác ghi được lưu trong Nhật ký.</p></section>`;
+      <p class="muted small">Mọi bài tạo qua API, MCP hiện ở Lịch đăng với trạng thái Chờ duyệt (hoặc Nháp nếu chọn); khi duyệt, Facebook tự đăng đúng giờ hẹn. Thao tác ghi được lưu trong Nhật ký.</p></section>`;
   v.querySelector('#aknew').onclick = async () => {
     const page_ids = [...v.querySelectorAll('[data-akpage]:checked')].map((x) => x.value);
     try {

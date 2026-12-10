@@ -1,44 +1,173 @@
 {
   "manifest_version": "0.2",
   "name": "farmbase-thiet-ke",
-  "display_name": "FarmBase Thiết kế (Cowork)",
-  "version": "1.1.0",
-  "description": "Lấy các bài trợ lý AI chưa có hình và yêu cầu thiết kế của nhân sự trên FarmBase Social, tải nguồn về máy, tải hình, video đã làm lên và báo đã giao.",
-  "long_description": "Kết nối Claude Desktop (Cowork) với FarmBase Social. Cowork lấy việc thiết kế đang chờ, làm hình bằng ảnh thật trong thư mục làm việc (mặc định ~/media-AI), rồi tải hình lên để nhân sự chọn gắn vào bài. Không đăng bài lên Fanpage.",
-  "author": { "name": "Salefronts" },
+  "display_name": "FarmBase Thiết kế và Đăng bài (Cowork)",
+  "version": "1.2.0",
+  "description": "Lấy việc thiết kế trên FarmBase Social, tải hình, video đã làm lên; tải clip từ máy và tạo bài Reels chờ duyệt, hẹn giờ qua mã API.",
+  "long_description": "Kết nối Claude Desktop (Cowork) với FarmBase Social. Cowork lấy việc thiết kế đang chờ, làm hình bằng ảnh thật trong thư mục làm việc (mặc định ~/media-AI), rồi tải hình lên để nhân sự chọn gắn vào bài. Với Mã API đăng bài, Cowork tải clip trong thư mục làm việc lên Kho của Fanpage và tạo bài (Reels, giờ hẹn) ở trạng thái chờ duyệt, không cần mở trình duyệt. Tiện ích không bao giờ đăng thẳng lên Fanpage.",
+  "author": {
+    "name": "Salefronts"
+  },
   "server": {
     "type": "node",
     "entry_point": "server/index.js",
     "mcp_config": {
       "command": "node",
-      "args": ["${__dirname}/server/index.js"],
+      "args": [
+        "${__dirname}/server/index.js"
+      ],
       "env": {
         "FARMBASE_URL": "${user_config.site_url}",
         "FARMBASE_KEY": "${user_config.api_key}",
-        "FARMBASE_FOLDER": "${user_config.folder}"
+        "FARMBASE_FOLDER": "${user_config.folder}",
+        "FARMBASE_POST_KEY": "${user_config.post_key}"
       }
     }
   },
   "tools": [
-    { "name": "list_design_jobs", "description": "Danh sách việc thiết kế đang chờ (bài mới, cần sửa, thêm phương án)" },
-    { "name": "get_design_job", "description": "Chi tiết một việc: bài viết, prompt hình, ảnh thật trong kho, quy tắc nhận diện, hình các vòng trước" },
-    { "name": "claim_design_job", "description": "Nhận việc trước khi làm (giữ 2 giờ)" },
-    { "name": "download_image", "description": "Tải ảnh nguồn (kho ảnh, ảnh miễn phí) về thư mục làm việc" },
-    { "name": "upload_design_file", "description": "Tải một file hình hoặc video đã thiết kế lên FarmBase Social" },
-    { "name": "submit_design_job", "description": "Báo đã giao, kèm ghi chú" },
-    { "name": "release_design_job", "description": "Trả việc kèm lý do khi không làm được" },
-    { "name": "list_design_requests", "description": "Danh sách yêu cầu thiết kế nhân sự gửi (prompt, zip tài nguyên, zip mẫu)" },
-    { "name": "get_design_request", "description": "Chi tiết yêu cầu, tự tải và giải nén zip tài nguyên, zip mẫu" },
-    { "name": "claim_design_request", "description": "Nhận yêu cầu trước khi làm (giữ 2 giờ)" },
-    { "name": "download_request_image", "description": "Tải ảnh nguồn về thư mục của yêu cầu" },
-    { "name": "upload_request_file", "description": "Tải file kết quả của yêu cầu lên FarmBase Social" },
-    { "name": "submit_design_request", "description": "Báo đã giao yêu cầu, kèm ghi chú" },
-    { "name": "release_design_request", "description": "Trả yêu cầu kèm lý do khi không làm được" }
+    {
+      "name": "list_design_jobs",
+      "description": "Danh sách việc thiết kế đang chờ (bài mới, cần sửa, thêm phương án)"
+    },
+    {
+      "name": "get_design_job",
+      "description": "Chi tiết một việc: bài viết, prompt hình, ảnh thật trong kho, quy tắc nhận diện, hình các vòng trước"
+    },
+    {
+      "name": "claim_design_job",
+      "description": "Nhận việc trước khi làm (giữ 2 giờ)"
+    },
+    {
+      "name": "download_image",
+      "description": "Tải ảnh nguồn (kho ảnh, ảnh miễn phí) về thư mục làm việc"
+    },
+    {
+      "name": "upload_design_file",
+      "description": "Tải một file hình hoặc video đã thiết kế lên FarmBase Social"
+    },
+    {
+      "name": "submit_design_job",
+      "description": "Báo đã giao, kèm ghi chú"
+    },
+    {
+      "name": "release_design_job",
+      "description": "Trả việc kèm lý do khi không làm được"
+    },
+    {
+      "name": "list_design_requests",
+      "description": "Danh sách yêu cầu thiết kế nhân sự gửi (prompt, zip tài nguyên, zip mẫu)"
+    },
+    {
+      "name": "get_design_request",
+      "description": "Chi tiết yêu cầu, tự tải và giải nén zip tài nguyên, zip mẫu"
+    },
+    {
+      "name": "claim_design_request",
+      "description": "Nhận yêu cầu trước khi làm (giữ 2 giờ)"
+    },
+    {
+      "name": "download_request_image",
+      "description": "Tải ảnh nguồn về thư mục của yêu cầu"
+    },
+    {
+      "name": "upload_request_file",
+      "description": "Tải file kết quả của yêu cầu lên FarmBase Social"
+    },
+    {
+      "name": "submit_design_request",
+      "description": "Báo đã giao yêu cầu, kèm ghi chú"
+    },
+    {
+      "name": "release_design_request",
+      "description": "Trả yêu cầu kèm lý do khi không làm được"
+    },
+    {
+      "name": "fb_list_pages",
+      "description": "Đăng bài: danh sách Fanpage của mã API"
+    },
+    {
+      "name": "fb_upload_file",
+      "description": "Đăng bài: tải clip, ảnh từ thư mục làm việc vào Kho của Fanpage"
+    },
+    {
+      "name": "fb_import_media",
+      "description": "Đăng bài: nhập clip, ảnh từ link https"
+    },
+    {
+      "name": "fb_list_media",
+      "description": "Đăng bài: ảnh, clip trong Kho"
+    },
+    {
+      "name": "fb_suggest_times",
+      "description": "Đăng bài: gợi ý giờ đăng còn trống"
+    },
+    {
+      "name": "fb_list_topics",
+      "description": "Đăng bài: chủ đề nội dung của Fanpage"
+    },
+    {
+      "name": "fb_create_post",
+      "description": "Đăng bài: tạo bài chờ duyệt kèm clip, Reels, giờ hẹn"
+    },
+    {
+      "name": "fb_create_posts",
+      "description": "Đăng bài: tạo tối đa 20 bài một lần"
+    },
+    {
+      "name": "fb_list_posts",
+      "description": "Đăng bài: danh sách bài và trạng thái"
+    },
+    {
+      "name": "fb_get_post",
+      "description": "Đăng bài: xem một bài"
+    },
+    {
+      "name": "fb_update_post",
+      "description": "Đăng bài: sửa bài nháp, chờ duyệt"
+    },
+    {
+      "name": "fb_submit_post",
+      "description": "Đăng bài: gửi duyệt bài nháp"
+    }
   ],
   "user_config": {
-    "site_url": { "type": "string", "title": "Địa chỉ FarmBase Social", "description": "Ví dụ https://farmbase-social.sfportal.workers.dev", "default": "https://farmbase-social.sfportal.workers.dev", "required": true },
-    "api_key": { "type": "string", "title": "Mã kết nối Cowork", "description": "Tạo ở FarmBase Social, trang Trợ lý AI, mục Kết nối Cowork. Mã được lưu an toàn trên máy.", "sensitive": true, "required": true },
-    "folder": { "type": "directory", "title": "Thư mục làm việc", "description": "Thư mục Cowork được phép dùng (nên chọn ~/media-AI)", "default": "${HOME}/media-AI", "required": true }
+    "site_url": {
+      "type": "string",
+      "title": "Địa chỉ FarmBase Social",
+      "description": "Ví dụ https://farmbase-social.sfportal.workers.dev",
+      "default": "https://farmbase-social.sfportal.workers.dev",
+      "required": true
+    },
+    "api_key": {
+      "type": "string",
+      "title": "Mã kết nối Cowork",
+      "description": "Cho việc thiết kế. Tạo ở FarmBase Social, trang Trợ lý AI, mục Kết nối Cowork. Mã được lưu an toàn trên máy.",
+      "sensitive": true,
+      "required": false
+    },
+    "post_key": {
+      "type": "string",
+      "title": "Mã API đăng bài (fbk_...)",
+      "description": "Cho các công cụ fb_*: tải clip, tạo bài chờ duyệt, hẹn giờ. Chủ hệ thống tạo ở FarmBase Social, mục Kết nối API, MCP, chọn quyền ghi. Để trống nếu chỉ làm thiết kế.",
+      "sensitive": true,
+      "required": false
+    },
+    "folder": {
+      "type": "directory",
+      "title": "Thư mục làm việc",
+      "description": "Thư mục Cowork được phép dùng (nên chọn ~/media-AI)",
+      "default": "${HOME}/media-AI",
+      "required": true
+    }
   },
-  "compatibility": { "platforms": ["darwin", "win32", "linux"], "runtimes": { "node": ">=18.0.0" } }
+  "compatibility": {
+    "platforms": [
+      "darwin",
+      "win32",
+      "linux"
+    ],
+    "runtimes": {
+      "node": ">=18.0.0"
+    }
+  }
 }

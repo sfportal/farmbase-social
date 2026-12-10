@@ -1103,7 +1103,9 @@ step('lịch đăng: gửi duyệt, từ chối, duyệt đăng ảnh, chọn Tr
     let m = await rpc(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'thu', version: '1' } });
     assert.equal(m.result.serverInfo.name, 'farmbase-thiet-ke');
     m = await rpc(2, 'tools/list', {});
-    assert.equal(m.result.tools.length, 14);
+    assert.equal(m.result.tools.length, 26);
+    const mf = JSON.parse((await import('node:fs')).readFileSync('cowork/farmbase-thiet-ke/manifest.json', 'utf8'));
+    assert.deepEqual(mf.tools.map((t) => t.name).sort(), m.result.tools.map((t) => t.name).sort(), 'manifest liệt kê đủ công cụ');
     assert.ok(['list_design_requests', 'get_design_request', 'claim_design_request', 'upload_request_file', 'submit_design_request', 'release_design_request', 'download_request_image'].every((n) => m.result.tools.some((t) => t.name === n)), 'công cụ yêu cầu thiết kế');
     m = await rpc(3, 'tools/call', { name: 'list_design_jobs', arguments: {} });
     assert.ok(JSON.parse(m.result.content[0].text).items.some((x) => x.id === job.id), m.result.content[0].text);
@@ -1112,6 +1114,8 @@ step('lịch đăng: gửi duyệt, từ chối, duyệt đăng ảnh, chọn Tr
     assert.equal(det.previous_files_downloaded.length, 1, 'tải hình vòng trước về máy');
     m = await rpc(5, 'tools/call', { name: 'claim_design_job', arguments: { job_id: job.id } });
     assert.ok(!m.result.isError, m.result.content[0].text);
+    m = await rpc(51, 'tools/call', { name: 'fb_list_pages', arguments: {} });
+    assert.ok(m.result.isError && /Mã API đăng bài/.test(m.result.content[0].text), 'chưa nhập mã API đăng bài thì báo rõ');
     m = await rpc(6, 'tools/call', { name: 'upload_design_file', arguments: { job_id: job.id, path: '/etc/passwd', label: 'X' } });
     assert.ok(m.result.isError, 'không tải file ngoài thư mục làm việc');
     m = await rpc(7, 'tools/call', { name: 'upload_design_file', arguments: { job_id: job.id, path: `/sessions/abc/mnt/${folder.split('/').pop()}/B.png`, label: 'B', note: 'Ảnh cà phê Pexels' } });
@@ -1194,11 +1198,88 @@ step('lịch đăng: gửi duyệt, từ chối, duyệt đăng ảnh, chọn Tr
   assert.equal((await ax(wk, '/api/mcp', { jsonrpc: '2.0', id: 6, method: 'khong/co' })).data.error.code, -32601);
   assert.equal((await fetch(`${BASE}/api/mcp`)).status, 405);
 
+  // Đăng clip qua API: tải clip vào Kho, tạo bài Reels chờ duyệt có giờ hẹn, sửa, nháp rồi gửi duyệt, tạo nhiều bài
+  const up = (key, q, buf, type) => fetch(`${BASE}/api/v1/media?${q}`, { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': type }, body: buf }).then(async (x) => ({ status: x.status, data: await x.json() }));
+  assert.equal((await up(rk, 'page_id=111&name=a.mp4', Buffer.alloc(4096, 2), 'video/mp4')).status, 403, 'mã chỉ đọc không tải file');
+  assert.equal((await up(wk, 'name=a.mp4', Buffer.alloc(4096, 2), 'video/mp4')).status, 404, 'tải file phải chọn Fanpage');
+  assert.equal((await up(wk, 'page_id=111&name=a.txt', Buffer.from('xin chao'), 'text/plain')).status, 400, 'chỉ nhận ảnh, video');
+  r = await up(wk, 'page_id=111&name=reel-1.mp4&note=Clip%20thu', Buffer.alloc(4096, 2), 'video/mp4');
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  const clip = r.data.media;
+  assert.equal(clip.kind, 'video'); assert.equal(clip.page_id, '111'); assert.match(clip.url, /^https?:\/\/.+\/api\/media\/file\//);
+  const clipB = (await up(wk, 'page_id=222&name=reel-b.mp4', Buffer.alloc(4096, 3), 'video/mp4')).data.media;
+  r = await ax(wk, '/api/v1/media?page_id=111&kind=video');
+  assert.ok(r.data.media.some((m) => m.id === clip.id));
+  r = await ax(wk, '/api/v1/slots?page_id=111&days=5&n=3');
+  assert.equal(r.status, 200); assert.ok(r.data.slots.length >= 1 && r.data.slots[0].vn && r.data.slots[0].iso, JSON.stringify(r.data));
+  const when = r.data.slots[0].iso;
+  assert.equal((await ax(wk, '/api/v1/posts', { page_id: '111', message: 'Reels thử gắn clip của Trang khác', media_ids: [clipB.id], as_reel: true })).status, 400, 'không gắn clip của Fanpage khác');
+  assert.equal((await ax(wk, '/api/v1/posts', { page_id: '111', message: 'Reels thử không có clip đi kèm', as_reel: true })).status, 400, 'Reels cần một video');
+  assert.equal((await ax(wk, '/api/v1/posts', { page_id: '111', message: 'Bài thử giờ hẹn đã qua', scheduled_at: '2020-01-01T08:00' })).status, 400, 'giờ hẹn phải ở tương lai');
+  r = await ax(wk, '/api/v1/posts', { page_id: '111', message: 'Reels thử tạo qua API kèm clip và giờ hẹn', media_ids: [clip.id], as_reel: true, scheduled_at: when });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  const rp = r.data.posts[0];
+  assert.equal(rp.status, 'pending'); assert.equal(rp.as_reel, true); assert.equal(rp.media[0].id, clip.id); assert.equal(rp.scheduled_at, r.data.posts[0].scheduled_at);
+  assert.ok(Math.abs(rp.scheduled_at - Date.parse(when) / 1000) < 2, 'giờ ISO giờ Việt Nam');
+  r = await ax(wk, `/api/v1/posts/${rp.id}`, { message: 'Reels thử đã sửa chú thích qua API' }, 'PATCH');
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.post.status, 'pending', 'sửa bài chờ duyệt vẫn chờ duyệt');
+  assert.equal(r.data.post.media[0].id, clip.id, 'sửa nội dung giữ nguyên clip');
+  assert.equal(r.data.post.scheduled_at, rp.scheduled_at, 'sửa nội dung giữ nguyên giờ hẹn');
+  r = await ax(wk, '/api/v1/posts', { page_id: '111', message: 'Bài nháp thử tạo qua API', action: 'draft' });
+  const dp = r.data.posts[0];
+  assert.equal(dp.status, 'draft');
+  r = await ax(wk, `/api/v1/posts/${dp.id}/submit`, {});
+  assert.equal(r.status, 200, JSON.stringify(r.data)); assert.equal(r.data.post.status, 'pending');
+  r = await ax(wk, '/api/v1/posts/batch', { posts: [{ page_id: '111', message: 'Bài thử tạo hàng loạt số một' }, { page_id: '111', message: 'ngắn' }, { page_id: '222', message: 'Reels hàng loạt Trang B kèm clip', media_ids: [clipB.id], as_reel: true }] });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  assert.equal(r.data.created, 2); assert.equal(r.data.failed, 1); assert.equal(r.data.results[1].ok, false);
+  // Bài do người khác tạo: mã không sửa được
+  r = await owner.req('/api/content', { method: 'POST', body: { page_ids: ['111'], message: 'Bài nháp của Chủ hệ thống, mã API không sửa', action: 'draft' } });
+  assert.equal((await ax(wk, `/api/v1/posts/${r.data.items[0].id}`, { message: 'Sửa trái phép bài người khác' }, 'PATCH')).status, 403);
+  // MCP: công cụ đăng clip
+  r = await ax(wk, '/api/mcp', { jsonrpc: '2.0', id: 7, method: 'tools/list' });
+  assert.ok(['import_media', 'create_posts', 'update_post', 'submit_post', 'suggest_times', 'list_media'].every((n) => r.data.result.tools.some((t) => t.name === n)));
+  r = await ax(wk, '/api/mcp', { jsonrpc: '2.0', id: 8, method: 'tools/call', params: { name: 'create_post', arguments: { page_id: '111', message: 'Reels thử tạo qua MCP kèm clip', media_ids: [clip.id], as_reel: true, scheduled_at: when, action: 'draft' } } });
+  assert.equal(r.data.result.structuredContent.posts[0].status, 'draft', JSON.stringify(r.data));
+  r = await ax(wk, '/api/mcp', { jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'import_media', arguments: { page_id: '111', url: 'http://example.com/a.mp4' } } });
+  assert.equal(r.data.result.isError, true, 'chỉ nhập từ https');
+  r = await ax(rk, '/api/mcp', { jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name: 'import_media', arguments: { page_id: '111', url: 'https://example.com/a.mp4' } } });
+  assert.equal(r.data.result.isError, true, 'mã chỉ đọc không nhập file');
+  // Tiện ích Cowork: công cụ fb_* tải clip từ thư mục làm việc và tạo bài Reels chờ duyệt bằng mã API
+  {
+    const { spawn } = await import('node:child_process');
+    const { mkdtempSync, writeFileSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const folder = mkdtempSync(`${tmpdir()}/media-AI-`);
+    writeFileSync(`${folder}/reel-2.mp4`, Buffer.alloc(8192, 5));
+    const child = spawn('node', ['cowork/farmbase-thiet-ke/server/index.js'], { env: { ...process.env, FARMBASE_URL: BASE, FARMBASE_KEY: '', FARMBASE_POST_KEY: wk, FARMBASE_FOLDER: folder } });
+    let out = '';
+    const waiters = [];
+    child.stdout.on('data', (c) => { out += c; let i; while ((i = out.indexOf('\n')) >= 0) { const m = JSON.parse(out.slice(0, i)); out = out.slice(i + 1); waiters.shift()?.(m); } });
+    const rpc = (id, method, params) => new Promise((res) => { waiters.push(res); child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n'); });
+    const call = async (name, args) => { const m = await rpc(Math.random(), 'tools/call', { name, arguments: args }); assert.ok(!m.result.isError, `${name}: ${m.result.content[0].text}`); return JSON.parse(m.result.content[0].text); };
+    assert.ok((await call('fb_list_pages', {})).pages.some((p) => p.id === '111'));
+    const f = await call('fb_upload_file', { page_id: '111', path: 'reel-2.mp4', note: 'Clip từ Cowork' });
+    assert.equal(f.media.kind, 'video');
+    const c = await call('fb_create_post', { page_id: '111', message: 'Reels thử tạo từ tiện ích Cowork', media_ids: [f.media.id], as_reel: true, scheduled_at: when });
+    assert.equal(c.posts[0].status, 'pending'); assert.equal(c.posts[0].as_reel, true);
+    const g = await call('fb_get_post', { id: c.posts[0].id });
+    assert.equal(g.post.media[0].id, f.media.id);
+    const bad = await rpc(99, 'tools/call', { name: 'fb_upload_file', arguments: { page_id: '111', path: '/etc/hosts' } });
+    assert.ok(bad.result.isError, 'không tải file ngoài thư mục làm việc');
+    child.kill();
+  }
+  r = await owner.req('/api/audit?summary=0');
+  assert.ok(r.data.entries.filter((e) => e.action === 'api_media_uploaded').length >= 2, 'nhật ký tải file qua API');
+
   r = await owner.req('/api/audit?action=api_post_created');
   assert.equal(r.status, 200);
+  // Dọn bài thử của phần đăng clip để không chen vào các kiểm thử Lịch đăng phía sau
+  sql("DELETE FROM social_content WHERE api_key_id IS NOT NULL AND message NOT LIKE 'Bài thử tạo qua%'");
   assert.equal((await owner.req(`/api/api-keys/${wid}/revoke`, { method: 'POST' })).status, 200);
   assert.equal((await ax(wk, '/api/v1/pages')).status, 401, 'mã đã thu hồi');
-  step('API mở và MCP: mã chỉ đọc, mã ghi, giới hạn Fanpage, bài qua API chờ duyệt, MCP initialize, tools, thu hồi mã, đúng quyền');
+  step('API mở và MCP: mã chỉ đọc, mã ghi, giới hạn Fanpage, bài qua API chờ duyệt, tải clip, Reels hẹn giờ, sửa, gửi duyệt, tạo hàng loạt, MCP, thu hồi mã, đúng quyền');
 }
 
 // 10f4. Liên kết đã có bài ở Fanpage nào; gợi ý giờ đăng còn trống 5 ngày tới

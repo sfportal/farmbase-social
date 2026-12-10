@@ -1,6 +1,7 @@
 // API mở và máy chủ MCP cho hệ thống bên ngoài (phần mềm khác, Claude Code, Claude Desktop, n8n, Make...).
 //  - Gọi bằng mã API (Bearer fbk_...), Chủ hệ thống tạo trên trang "Kết nối API, MCP"; chỉ lưu SHA-256 của mã.
-//  - Hai quyền: 'api_read' (chỉ đọc) và 'api_write' (đọc, tạo bài chờ duyệt, thêm tài liệu vào kho kiến thức).
+//  - Hai quyền: 'api_read' (chỉ đọc) và 'api_write' (đọc, tải ảnh/clip vào Kho, tạo bài nháp hoặc chờ duyệt kèm clip, Reels, giờ hẹn,
+//    sửa và gửi duyệt bài của chính mã, thêm tài liệu vào kho kiến thức).
 //  - Mã có thể giới hạn theo Fanpage (lưu ở social_settings 'api_key:<id>'); không giới hạn thì theo quyền người tạo mã.
 //  - Mã API không bao giờ đăng bài, duyệt bài, gửi tin nhắn hay xóa dữ liệu: bài tạo qua API luôn ở trạng thái chờ duyệt.
 //  - Mã API chỉ mở các đường dẫn /api/v1/* và /api/mcp; cookie đăng nhập không mở được nhóm này.
@@ -12,8 +13,9 @@ import { parseJson } from '../lib/ai.js';
 import { loadTopics } from './topics.js';
 import * as content from './content.js';
 import * as topics from './topics.js';
+import { MAX_IMPORT_VIDEO, kindOf, loadMediaList, shapeMedia, storeMedia, uploadMedia } from './media.js';
 
-export const API_SCOPES = { api_read: 'Chỉ đọc', api_write: 'Đọc và tạo bài chờ duyệt' };
+export const API_SCOPES = { api_read: 'Chỉ đọc', api_write: 'Đọc, tải clip, tạo bài chờ duyệt' };
 const MAX_KEYS = 10;
 const cut = (s, n) => { const t = String(s || '').trim(); return t.length > n ? `${t.slice(0, n)}…` : t; };
 
@@ -91,7 +93,7 @@ export async function revokeApiKey(request, env, user, id) {
 }
 
 // ---------- Nghiệp vụ dùng chung cho REST và MCP ----------
-const POST_FIELDS = 'c.id, c.page_id, p.name AS page_name, c.message, c.link, c.status, c.scheduled_at, c.published_at, c.fb_post_id, c.reject_reason, c.created_at, c.updated_at';
+const POST_FIELDS = 'c.id, c.page_id, p.name AS page_name, c.message, c.link, c.status, c.scheduled_at, c.published_at, c.fb_post_id, c.reject_reason, c.last_error, c.as_reel, c.media_ids, c.api_key_id, c.created_at, c.updated_at';
 const STATUSES = ['draft', 'pending', 'scheduled', 'published', 'rejected', 'failed', 'cancelled'];
 const marks = (a) => a.map(() => '?').join(',');
 function pageOf(user, pid) {
@@ -100,7 +102,59 @@ function pageOf(user, pid) {
   return id;
 }
 // Gọi lại API nội bộ với dữ liệu đã kiểm tra (dùng chung kiểm tra quyền, quy tắc và nhật ký sẵn có).
-const inner = (request, body) => new Request(request.url, { method: 'POST', headers: { 'content-type': 'application/json', 'user-agent': request.headers.get('user-agent') || 'api', 'cf-connecting-ip': request.headers.get('cf-connecting-ip') || '' }, body: JSON.stringify(body) });
+const inner = (request, body, method = 'POST', url = request.url) => new Request(url, { method, headers: { 'content-type': 'application/json', 'user-agent': request.headers.get('user-agent') || 'api', 'cf-connecting-ip': request.headers.get('cf-connecting-ip') || '' }, body: body === undefined ? undefined : JSON.stringify(body) });
+
+const VN = 7 * 3600;
+const MIN_LEAD = 15 * 60; // giờ hẹn cách hiện tại ít nhất 15 phút để kịp duyệt (Facebook cần tối thiểu 10 phút)
+// Giờ Việt Nam dễ đọc: "12/12/2026 19:30"
+export function vnTime(t) {
+  if (!t) return null;
+  const d = new Date((t + VN) * 1000);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${p(d.getUTCDate())}/${p(d.getUTCMonth() + 1)}/${d.getUTCFullYear()} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
+}
+// Nhận giờ đăng dạng Unix giây hoặc chuỗi ISO 8601; chuỗi không ghi múi giờ hiểu là giờ Việt Nam.
+export function parseTime(v) {
+  if (v === undefined || v === null || v === '') return null;
+  if (typeof v === 'number' || /^\d{9,11}$/.test(String(v).trim())) return Math.floor(Number(v));
+  let s = String(v).trim().replace(' ', 'T');
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(s)) s += '+07:00';
+  const ms = Date.parse(s);
+  if (!Number.isFinite(ms)) throw new HttpError(400, 'Giờ đăng không hợp lệ: dùng Unix giây hoặc dạng 2026-12-12T19:30 (giờ Việt Nam)', 'bad_time');
+  return Math.floor(ms / 1000);
+}
+function checkTime(at) {
+  if (at === null) return null;
+  if (at < now() + MIN_LEAD) throw new HttpError(400, 'Giờ đăng phải cách hiện tại ít nhất 15 phút', 'bad_time');
+  return at;
+}
+const mediaOut = (request, m) => ({ ...shapeMedia(m), url: `${new URL(request.url).origin}/api/media/file/${m.r2_key}` });
+const ids = (v) => { try { return (JSON.parse(v || '[]') || []).map(Number); } catch { return []; } };
+async function shapePosts(env, request, rows) {
+  const all = [...new Set(rows.flatMap((r) => ids(r.media_ids)))];
+  const byId = Object.fromEntries((await loadMediaList(env, all)).map((m) => [m.id, mediaOut(request, m)]));
+  const t = now();
+  return rows.map(({ media_ids, api_key_id, ...r }) => {
+    const live = r.status === 'scheduled' && r.scheduled_at && r.scheduled_at <= t; // Facebook đã tự đăng theo lịch
+    return { ...r, status: live ? 'published' : r.status, as_reel: !!r.as_reel, scheduled_vn: vnTime(r.scheduled_at), media: ids(media_ids).map((id) => byId[id]).filter(Boolean) };
+  });
+}
+// File gắn vào bài phải thuộc Fanpage của bài (hoặc file chưa gắn Trang do chính mã tải lên).
+async function checkMedia(env, user, pageId, raw, asReel) {
+  if (raw === undefined || raw === null) { if (asReel) throw new HttpError(400, 'Bài Reels cần đúng một video (media_ids)', 'bad_media'); return undefined; }
+  if (!Array.isArray(raw)) throw new HttpError(400, 'media_ids phải là danh sách id', 'bad_media');
+  const list = await loadMediaList(env, [...new Set(raw.map((x) => Math.floor(Number(x))).filter((x) => x > 0))]);
+  if (list.length !== raw.length) throw new HttpError(400, 'Có ảnh, video không có trong Kho (kiểm tra lại media_ids)', 'bad_media');
+  for (const m of list) if (m.page_id ? m.page_id !== pageId : m.created_by !== user.id) throw new HttpError(400, `File #${m.id} thuộc Fanpage khác, vui lòng tải lên cho đúng Fanpage`, 'bad_media');
+  if (asReel && !(list.length === 1 && list[0].kind === 'video')) throw new HttpError(400, 'Bài Reels cần đúng một video (media_ids)', 'bad_media');
+  return list.map((m) => m.id);
+}
+async function ownPost(env, user, id) {
+  const row = await env.DB.prepare(`SELECT ${POST_FIELDS} FROM social_content c JOIN social_pages p ON p.id = c.page_id WHERE c.id = ?`).bind(Math.floor(Number(id)) || 0).first();
+  if (!row || !user.api_pages.includes(row.page_id)) throw new HttpError(404, 'Không tìm thấy bài', 'not_found');
+  return row;
+}
+const NOTE = 'Bài chưa đăng: nhân sự xem và duyệt trên FarmBase Social (Lịch đăng); khi duyệt, Facebook tự đăng đúng giờ hẹn.';
 
 const OPS = {
   async list_pages(env, user) {
@@ -108,7 +162,7 @@ const OPS = {
     const { results } = await env.DB.prepare(`SELECT id, name, picture_url, status FROM social_pages WHERE id IN (${marks(user.api_pages)}) ORDER BY name`).bind(...user.api_pages).all();
     return { pages: results };
   },
-  async list_posts(env, user, a) {
+  async list_posts(env, user, a, request) {
     const pages = a.page_id ? [pageOf(user, a.page_id)] : user.api_pages;
     if (!pages.length) return { posts: [] };
     const limit = Math.min(100, Math.max(1, Math.floor(Number(a.limit) || 20)));
@@ -118,12 +172,11 @@ const OPS = {
       `SELECT ${POST_FIELDS} FROM social_content c JOIN social_pages p ON p.id = c.page_id WHERE c.page_id IN (${marks(pages)}) ${st ? 'AND c.status = ?' : ''}
        ORDER BY COALESCE(c.scheduled_at, c.published_at, c.created_at) DESC LIMIT ? OFFSET ?`
     ).bind(...pages, ...(st ? [st] : []), limit, offset).all();
-    return { posts: results, limit, offset };
+    return { posts: await shapePosts(env, request, results), limit, offset };
   },
-  async get_post(env, user, a) {
-    const row = await env.DB.prepare(`SELECT ${POST_FIELDS} FROM social_content c JOIN social_pages p ON p.id = c.page_id WHERE c.id = ?`).bind(Number(a.id) || 0).first();
-    if (!row || !user.api_pages.includes(row.page_id)) throw new HttpError(404, 'Không tìm thấy bài', 'not_found');
-    return { post: row };
+  async get_post(env, user, a, request) {
+    const row = await ownPost(env, user, a.id);
+    return { post: (await shapePosts(env, request, [row]))[0] };
   },
   async list_topics(env, user, a) {
     const pid = pageOf(user, a.page_id);
@@ -135,19 +188,85 @@ const OPS = {
     const { results } = await env.DB.prepare('SELECT id, page_id, kind, title, digest, url, created_at FROM social_knowledge WHERE page_id = ? OR page_id IS NULL ORDER BY created_at DESC LIMIT 50').bind(pid).all();
     return { knowledge: results };
   },
-  // Tạo bài chờ duyệt (không bao giờ đăng ngay); nhân sự duyệt trên Lịch đăng.
+  // Tạo bài nháp hoặc chờ duyệt (không bao giờ đăng ngay), kèm ảnh/clip trong Kho, Reels, giờ hẹn; nhân sự duyệt trên Lịch đăng.
   async create_post(env, user, a, request) {
-    const ids = [...new Set((Array.isArray(a.page_ids) ? a.page_ids : [a.page_id]).filter(Boolean).map(String))];
-    if (!ids.length) throw new HttpError(400, 'Thiếu page_id', 'no_page');
-    ids.forEach((p) => pageOf(user, p));
-    const message = String(a.message || '').trim();
-    if (message.length < 10) throw new HttpError(400, 'Nội dung bài ít nhất 10 ký tự', 'empty');
-    const body = { page_ids: ids, message, link: a.link || '', action: 'submit' };
-    if (a.scheduled_at) body.scheduled_at = a.scheduled_at;
-    const res = await content.createContent(inner(request, body), env, user);
-    const d = await res.json();
-    await audit(env, request, user.id, 'api_post_created', cut(message, 80), { key: user.api_key.name, ids: (d.items || []).map((x) => x.id) });
-    return { posts: (d.items || []).map((x) => ({ id: x.id, page_id: x.page_id, status: x.status, scheduled_at: x.scheduled_at })), note: 'Bài ở trạng thái chờ duyệt; nhân sự duyệt trên FarmBase Social trước khi đăng.' };
+    const r = await createOne(env, user, a, request);
+    await audit(env, request, user.id, 'api_post_created', cut(a.message, 80), { key: user.api_key.name, ids: r.posts.map((x) => x.id), media: r.posts[0]?.media?.length || 0, reel: !!a.as_reel });
+    return { ...r, note: NOTE };
+  },
+  // Tạo nhiều bài một lần (ví dụ 10 Reels cho cả tuần), tối đa 20; bài lỗi không chặn bài khác.
+  async create_posts(env, user, a, request) {
+    const list = Array.isArray(a.posts) ? a.posts : [];
+    if (!list.length) throw new HttpError(400, 'Thiếu danh sách posts', 'empty');
+    if (list.length > 20) throw new HttpError(400, 'Mỗi lần tối đa 20 bài', 'too_many');
+    const results = [];
+    for (const [i, x] of list.entries()) {
+      try { results.push({ index: i, ok: true, ...(await createOne(env, user, x || {}, request)) }); }
+      catch (e) { if (!(e instanceof HttpError)) throw e; results.push({ index: i, ok: false, error: e.message, code: e.code }); }
+    }
+    const ok = results.filter((x) => x.ok);
+    await audit(env, request, user.id, 'api_post_created', `${ok.length}/${list.length} bài qua API`, { key: user.api_key.name, ids: ok.flatMap((x) => x.posts.map((p) => p.id)) });
+    return { created: ok.length, failed: results.length - ok.length, results, note: NOTE };
+  },
+  // Sửa bài nháp, chờ duyệt, bị từ chối hoặc lỗi do chính mã tạo; bài đang chờ duyệt vẫn giữ chờ duyệt sau khi sửa.
+  async update_post(env, user, a, request) {
+    const row = await ownPost(env, user, a.id);
+    if (row.api_key_id !== user.api_key.id) throw new HttpError(403, 'Mã API chỉ sửa được bài do chính mã tạo', 'forbidden');
+    if (!['draft', 'pending', 'rejected', 'failed'].includes(row.status)) throw new HttpError(409, 'Bài đã duyệt, đã hẹn giờ hoặc đã đăng: vui lòng sửa trên FarmBase Social', 'locked');
+    const asReel = a.as_reel === undefined ? !!row.as_reel : !!a.as_reel;
+    const media = a.media_ids !== undefined ? await checkMedia(env, user, row.page_id, a.media_ids, asReel)
+      : asReel ? await checkMedia(env, user, row.page_id, ids(row.media_ids), true) : undefined;
+    const at = a.scheduled_at === undefined ? row.scheduled_at : checkTime(parseTime(a.scheduled_at));
+    const body = { message: a.message === undefined ? row.message : String(a.message || ''), link: a.link === undefined ? row.link || '' : a.link || '', scheduled_at: at, as_reel: asReel };
+    if (media !== undefined) body.media_ids = media;
+    await content.updateContent(inner(request, body, 'PATCH'), env, user, row.id);
+    if (row.status === 'pending') await env.DB.prepare("UPDATE social_content SET status = 'pending' WHERE id = ? AND status = 'draft'").bind(row.id).run();
+    await audit(env, request, user.id, 'api_post_updated', cut(body.message, 80), { key: user.api_key.name, id: row.id });
+    return { post: (await shapePosts(env, request, [await ownPost(env, user, row.id)]))[0] };
+  },
+  // Gửi duyệt bài nháp (hoặc bài bị từ chối đã sửa) do chính mã tạo.
+  async submit_post(env, user, a, request) {
+    const row = await ownPost(env, user, a.id);
+    if (row.api_key_id !== user.api_key.id) throw new HttpError(403, 'Mã API chỉ gửi duyệt được bài do chính mã tạo', 'forbidden');
+    await content.submitContent(inner(request, {}), env, user, row.id);
+    return { post: (await shapePosts(env, request, [await ownPost(env, user, row.id)]))[0], note: NOTE };
+  },
+  // Giờ đăng còn trống (giờ gợi ý của Trang, cách các bài đã có ít nhất 90 phút).
+  async suggest_times(env, user, a, request) {
+    const pid = pageOf(user, a.page_id);
+    const u = new URL(request.url);
+    u.search = new URLSearchParams({ page_ids: pid, days: String(a.days || 7), n: String(a.n || 5) }).toString();
+    const d = await (await content.freeSlots(inner(request, undefined, 'GET', u.toString()), env, user)).json();
+    return { slots: d.slots.map((x) => ({ ...x, vn: vnTime(x.at), iso: new Date((x.at + VN) * 1000).toISOString().replace('Z', '+07:00').replace('.000', '') })) };
+  },
+  async list_media(env, user, a, request) {
+    const pid = pageOf(user, a.page_id);
+    const kind = ['image', 'video'].includes(a.kind) ? a.kind : null;
+    const limit = Math.min(100, Math.max(1, Math.floor(Number(a.limit) || 30)));
+    const { results } = await env.DB.prepare(`SELECT * FROM social_media WHERE page_id = ? ${kind ? 'AND kind = ?' : ''} ORDER BY created_at DESC LIMIT ?`).bind(pid, ...(kind ? [kind] : []), limit).all();
+    return { media: results.map((m) => mediaOut(request, m)) };
+  },
+  // Nhập ảnh hoặc clip từ một địa chỉ https công khai vào Kho của Fanpage (clip tối đa 300 MB).
+  async import_media(env, user, a, request) {
+    const pid = pageOf(user, a.page_id);
+    let u;
+    try { u = new URL(String(a.url || '')); } catch { throw new HttpError(400, 'Địa chỉ file không hợp lệ', 'bad_url'); }
+    if (u.protocol !== 'https:') throw new HttpError(400, 'Chỉ nhận địa chỉ https', 'bad_url');
+    let res;
+    try { res = await fetch(u.toString(), { redirect: 'follow', headers: { 'user-agent': 'farmbase-social/1.0' } }); } catch { throw new HttpError(502, 'Không tải được file từ địa chỉ này', 'fetch_failed'); }
+    if (!res.ok) throw new HttpError(502, `Không tải được file (mã ${res.status})`, 'fetch_failed');
+    let mime = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    if (!kindOf(mime)) {
+      const ext = (u.pathname.match(/\.(mp4|mov|jpe?g|png|webp|gif)$/i) || [])[1]?.toLowerCase();
+      mime = { mp4: 'video/mp4', mov: 'video/quicktime', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif' }[ext] || mime;
+      if (!kindOf(mime) || !/octet-stream|binary/.test(res.headers.get('content-type') || '')) throw new HttpError(400, `Địa chỉ không trả về ảnh hoặc video (${mime || 'không rõ loại'}). Với Google Drive, dùng link tải trực tiếp của file công khai`, 'bad_type');
+    }
+    let size = Number(res.headers.get('content-length')) || 0;
+    let body = res.body;
+    if (!size) { body = await res.arrayBuffer(); size = body.byteLength; if (size > 95 * 1024 * 1024) throw new HttpError(413, 'File không rõ dung lượng nên tối đa 95 MB', 'too_big'); }
+    const name = String(a.name || decodeURIComponent(u.pathname.split('/').pop() || '') || 'file').slice(0, 200);
+    const row = await storeMedia(env, request, user, { body, mime, size, name, pageId: pid, topicId: a.topic_id, source: a.source === 'ai' ? 'ai' : 'upload', note: a.note, maxSize: MAX_IMPORT_VIDEO, action: 'api_media_uploaded' });
+    return { media: mediaOut(request, row) };
   },
   async add_knowledge(env, user, a, request) {
     pageOf(user, a.page_id);
@@ -157,7 +276,30 @@ const OPS = {
     return { id: d.id, digest: d.digest };
   },
 };
-const WRITE_OPS = new Set(['create_post', 'add_knowledge']);
+const WRITE_OPS = new Set(['create_post', 'create_posts', 'update_post', 'submit_post', 'import_media', 'add_knowledge']);
+
+async function createOne(env, user, a, request) {
+  const ids0 = [...new Set((Array.isArray(a.page_ids) ? a.page_ids : [a.page_id]).filter(Boolean).map(String))];
+  if (!ids0.length) throw new HttpError(400, 'Thiếu page_id', 'no_page');
+  ids0.forEach((p) => pageOf(user, p));
+  const message = String(a.message || '').trim();
+  if (message.length < 10) throw new HttpError(400, 'Nội dung bài ít nhất 10 ký tự', 'empty');
+  const asReel = !!a.as_reel;
+  const at = checkTime(parseTime(a.scheduled_at));
+  const out = [];
+  for (const pid of ids0) {
+    const media = await checkMedia(env, user, pid, a.media_ids, asReel);
+    const body = { page_ids: [pid], message, link: a.link || '', action: a.action === 'draft' ? 'draft' : 'submit', as_reel: asReel };
+    if (at) body.scheduled_at = at;
+    if (media) body.media_ids = media;
+    const d = await (await content.createContent(inner(request, body), env, user)).json();
+    out.push(...(d.items || []).map((x) => x.id));
+  }
+  if (out.length) await env.DB.prepare(`UPDATE social_content SET api_key_id = ? WHERE id IN (${marks(out)})`).bind(user.api_key.id, ...out).run();
+  const rows = [];
+  for (const id of out) rows.push(await ownPost(env, user, id));
+  return { posts: (await shapePosts(env, request, rows)).map((p) => ({ id: p.id, page_id: p.page_id, page_name: p.page_name, status: p.status, scheduled_at: p.scheduled_at, scheduled_vn: p.scheduled_vn, as_reel: p.as_reel, media: p.media.map((m) => ({ id: m.id, kind: m.kind, name: m.name })) })) };
+}
 
 // ---------- REST /api/v1/* ----------
 const q = (request) => Object.fromEntries(new URL(request.url).searchParams);
@@ -169,6 +311,20 @@ export const v1Topics = (request, env, user) => run('list_topics', request, env,
 export const v1Knowledge = (request, env, user) => run('list_knowledge', request, env, user, q(request));
 export async function v1CreatePost(request, env, user) { const r = await OPS.create_post(env, user, await readJson(request), request); return json(r, 201); }
 export async function v1AddKnowledge(request, env, user) { const r = await OPS.add_knowledge(env, user, await readJson(request), request); return json(r, 201); }
+export async function v1CreatePosts(request, env, user) { const r = await OPS.create_posts(env, user, await readJson(request), request); return json(r, 201); }
+export async function v1UpdatePost(request, env, user, id) { return json(await OPS.update_post(env, user, { ...(await readJson(request)), id }, request)); }
+export const v1SubmitPost = (request, env, user, id) => run('submit_post', request, env, user, { id });
+export const v1Slots = (request, env, user) => run('suggest_times', request, env, user, q(request));
+export const v1Media = (request, env, user) => run('list_media', request, env, user, q(request));
+export async function v1ImportMedia(request, env, user) { return json(await OPS.import_media(env, user, await readJson(request), request), 201); }
+// POST /api/v1/media?page_id=&name=&note=  (thân yêu cầu là chính file; ảnh tối đa 10 MB, clip tối đa 95 MB)
+export async function v1UploadMedia(request, env, user) {
+  pageOf(user, new URL(request.url).searchParams.get('page_id'));
+  const d = await (await uploadMedia(request, env, user)).json();
+  const row = await env.DB.prepare('SELECT * FROM social_media WHERE id = ?').bind(d.media.id).first();
+  await audit(env, request, user.id, 'api_media_uploaded', row.name || row.r2_key, { key: user.api_key.name, id: row.id });
+  return json({ media: mediaOut(request, row) }, 201);
+}
 
 // ---------- MCP (Streamable HTTP, không giữ phiên) ----------
 const S = (props, req = []) => ({ type: 'object', properties: props, required: req });
@@ -179,7 +335,13 @@ export const MCP_TOOLS = [
   { name: 'get_post', description: 'Xem một bài theo id.', inputSchema: S({ id: { type: 'integer' } }, ['id']), annotations: { readOnlyHint: true } },
   { name: 'list_topics', description: 'Chủ đề nội dung (chủ đề cha, chủ đề con, hook, thông điệp, CTA) của Fanpage.', inputSchema: S({ page_id: PAGE }, ['page_id']), annotations: { readOnlyHint: true } },
   { name: 'list_knowledge', description: 'Kho kiến thức (tài liệu, tin báo đã tóm tắt) của Fanpage.', inputSchema: S({ page_id: PAGE }, ['page_id']), annotations: { readOnlyHint: true } },
-  { name: 'create_post', description: 'Tạo bài mới ở trạng thái CHỜ DUYỆT (không đăng ngay). Nhân sự duyệt trên FarmBase Social. Cần mã quyền "Đọc và tạo bài chờ duyệt".', inputSchema: S({ page_id: PAGE, message: { type: 'string', description: 'Nội dung bài' }, link: { type: 'string' }, scheduled_at: { type: 'integer', description: 'Giờ muốn đăng (Unix giây), tùy chọn' } }, ['page_id', 'message']), annotations: { readOnlyHint: false, destructiveHint: false } },
+  { name: 'suggest_times', description: 'Gợi ý giờ đăng còn trống của Fanpage (theo giờ gợi ý của Trang, tránh trùng bài đã có).', inputSchema: S({ page_id: PAGE, days: { type: 'integer', minimum: 1, maximum: 14 }, n: { type: 'integer', minimum: 1, maximum: 10 } }, ['page_id']), annotations: { readOnlyHint: true } },
+  { name: 'list_media', description: 'Ảnh, clip trong Kho của Fanpage (id dùng cho media_ids khi tạo bài).', inputSchema: S({ page_id: PAGE, kind: { type: 'string', enum: ['image', 'video'] }, limit: { type: 'integer', minimum: 1, maximum: 100 } }, ['page_id']), annotations: { readOnlyHint: true } },
+  { name: 'import_media', description: 'Nhập ảnh hoặc clip MP4/MOV từ địa chỉ https công khai vào Kho của Fanpage (clip tối đa 300 MB). File trên máy thì dùng REST POST /api/v1/media hoặc tiện ích Cowork (fb_upload_file). Trả về media.id.', inputSchema: S({ page_id: PAGE, url: { type: 'string' }, name: { type: 'string' }, note: { type: 'string' } }, ['page_id', 'url']), annotations: { readOnlyHint: false, destructiveHint: false } },
+  { name: 'create_post', description: 'Tạo bài CHỜ DUYỆT (mặc định) hoặc nháp, kèm ảnh/clip đã tải vào Kho, đăng dạng Reels và giờ hẹn. Không bao giờ đăng ngay: nhân sự duyệt trên FarmBase Social, Facebook tự đăng đúng giờ.', inputSchema: S({ page_id: PAGE, message: { type: 'string', description: 'Nội dung bài (chú thích của clip)' }, media_ids: { type: 'array', items: { type: 'integer' }, description: 'id ảnh (tối đa 10) hoặc đúng 1 clip' }, as_reel: { type: 'boolean', description: 'Đăng clip dạng Reels (clip dọc 9:16, 3 đến 90 giây)' }, scheduled_at: { description: 'Giờ muốn đăng: Unix giây hoặc chuỗi 2026-12-12T19:30 (không ghi múi giờ = giờ Việt Nam); cách hiện tại ít nhất 15 phút. Dùng suggest_times để chọn giờ trống.' }, link: { type: 'string' }, action: { type: 'string', enum: ['submit', 'draft'], description: 'submit = gửi duyệt (mặc định), draft = lưu nháp' } }, ['page_id', 'message']), annotations: { readOnlyHint: false, destructiveHint: false } },
+  { name: 'create_posts', description: 'Tạo nhiều bài một lần (tối đa 20), mỗi phần tử giống create_post. Bài lỗi không chặn bài khác; kết quả báo từng bài.', inputSchema: S({ posts: { type: 'array', maxItems: 20, items: { type: 'object', properties: { page_id: PAGE, message: { type: 'string' }, media_ids: { type: 'array', items: { type: 'integer' } }, as_reel: { type: 'boolean' }, scheduled_at: {}, link: { type: 'string' }, action: { type: 'string', enum: ['submit', 'draft'] } }, required: ['page_id', 'message'] } } }, ['posts']), annotations: { readOnlyHint: false, destructiveHint: false } },
+  { name: 'update_post', description: 'Sửa nội dung, clip, giờ hẹn, Reels của bài nháp/chờ duyệt/bị từ chối do chính mã tạo. Chỉ gửi trường cần đổi.', inputSchema: S({ id: { type: 'integer' }, message: { type: 'string' }, media_ids: { type: 'array', items: { type: 'integer' } }, as_reel: { type: 'boolean' }, scheduled_at: { description: 'Giờ muốn đăng: Unix giây hoặc chuỗi 2026-12-12T19:30 (không ghi múi giờ = giờ Việt Nam); cách hiện tại ít nhất 15 phút. Dùng suggest_times để chọn giờ trống.' }, link: { type: 'string' } }, ['id']), annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true } },
+  { name: 'submit_post', description: 'Gửi duyệt bài nháp (hoặc bài bị từ chối đã sửa) do chính mã tạo.', inputSchema: S({ id: { type: 'integer' } }, ['id']), annotations: { readOnlyHint: false, destructiveHint: false } },
   { name: 'add_knowledge', description: 'Thêm tài liệu vào kho kiến thức của Fanpage để trợ lý AI dùng khi viết bài. Cần mã quyền ghi.', inputSchema: S({ page_id: PAGE, title: { type: 'string' }, body: { type: 'string', description: 'Nội dung, ít nhất 20 ký tự' }, url: { type: 'string' } }, ['page_id', 'title', 'body']), annotations: { readOnlyHint: false, destructiveHint: false } },
 ];
 const VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
@@ -195,8 +357,8 @@ async function rpc(msg, request, env, user) {
       return ok({
         protocolVersion: VERSIONS.includes(params.protocolVersion) ? params.protocolVersion : VERSIONS[0],
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'farmbase-social', title: 'FarmBase Social', version: '1.0.0' },
-        instructions: 'Truy cập FarmBase Social: Fanpage, bài đăng, chủ đề, kho kiến thức. Bài tạo qua đây luôn ở trạng thái chờ duyệt; không đăng, không gửi tin nhắn, không xóa.',
+        serverInfo: { name: 'farmbase-social', title: 'FarmBase Social', version: '1.1.0' },
+        instructions: 'Truy cập FarmBase Social: Fanpage, bài đăng, Kho ảnh/clip, chủ đề, kho kiến thức. Quy trình đăng clip: list_pages → import_media (hoặc tải file lên bằng REST/tiện ích Cowork) → suggest_times → create_post (as_reel cho clip dọc ≤ 90 giây, scheduled_at) → get_post theo dõi. Bài tạo qua đây luôn ở trạng thái nháp hoặc chờ duyệt; không đăng, không duyệt, không gửi tin nhắn, không xóa.',
       });
     case 'ping': return ok({});
     case 'tools/list': return ok({ tools: user.api_key.scope === 'api_write' ? MCP_TOOLS : MCP_TOOLS.filter((t) => !WRITE_OPS.has(t.name)) });
