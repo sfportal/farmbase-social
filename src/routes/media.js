@@ -37,28 +37,37 @@ async function cleanLinks(env, user, pageId, topicId) {
   return { pid, tid };
 }
 
+export const kindOf = (mime) => (LIMITS.image.types.includes(mime) ? 'image' : LIMITS.video.types.includes(mime) ? 'video' : null);
+export const MAX_IMPORT_VIDEO = 300 * 1024 * 1024; // nhập từ địa chỉ URL không qua giới hạn 100 MB mỗi yêu cầu của Worker
+
+// Lưu một file vào R2 và bảng social_media (dùng chung cho tải lên trực tiếp và API nhập từ URL).
+// body: ReadableStream có độ dài biết trước hoặc ArrayBuffer; maxSize: ghi đè giới hạn mặc định.
+export async function storeMedia(env, request, user, { body, mime, size, name, pageId, topicId, source, note, maxSize, action = 'media_uploaded' }) {
+  if (!mediaEnabled(env)) throw new HttpError(503, 'Chưa bật kho lưu ảnh, video (Cloudflare R2). Vui lòng liên hệ Chủ hệ thống', 'no_storage');
+  const kind = kindOf(mime);
+  if (!kind) throw new HttpError(400, 'Chỉ nhận ảnh JPG, PNG, GIF, WEBP hoặc video MP4, MOV', 'bad_type');
+  if (!size) throw new HttpError(400, 'File rỗng', 'empty');
+  const max = maxSize && kind === 'video' ? maxSize : LIMITS[kind].max;
+  if (size > max) throw new HttpError(413, kind === 'image' ? 'Ảnh tối đa 10 MB' : `Video tối đa ${Math.round(max / 1048576)} MB`, 'too_big');
+  const { pid, tid } = await cleanLinks(env, user, pageId, topicId);
+  const src = SOURCES.includes(source) ? source : 'upload';
+  const key = randomKey(mime);
+  await env.MEDIA.put(key, body, { httpMetadata: { contentType: mime, cacheControl: 'public, max-age=31536000, immutable' } });
+  const row = await env.DB.prepare(
+    'INSERT INTO social_media (r2_key, kind, mime, size, name, page_id, topic_id, source, note, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?) RETURNING *'
+  ).bind(key, kind, mime, size, String(name || '').slice(0, 200) || null, pid, tid, src, String(note || '').slice(0, 1000), user.id, now()).first();
+  await audit(env, request, user.id, action, row.name || key, { id: row.id, kind, size });
+  return row;
+}
+
 // POST /api/media?name=  (thân yêu cầu là chính file, content-type là loại file)
 export async function uploadMedia(request, env, user) {
   if (user.role === 'agent') throw new HttpError(403, 'Tài khoản Chăm sóc khách hàng không tải file được', 'forbidden');
-  if (!mediaEnabled(env)) throw new HttpError(503, 'Chưa bật kho lưu ảnh, video (Cloudflare R2). Vui lòng liên hệ Chủ hệ thống', 'no_storage');
-  const mime = (request.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
-  const kind = LIMITS.image.types.includes(mime) ? 'image' : LIMITS.video.types.includes(mime) ? 'video' : null;
-  if (!kind) throw new HttpError(400, 'Chỉ nhận ảnh JPG, PNG, GIF, WEBP hoặc video MP4, MOV', 'bad_type');
-  const size = Number(request.headers.get('content-length'));
-  if (!size) throw new HttpError(400, 'File rỗng', 'empty');
-  if (size > LIMITS[kind].max) throw new HttpError(413, kind === 'image' ? 'Ảnh tối đa 10 MB' : 'Video tối đa 95 MB', 'too_big');
   const q = new URL(request.url).searchParams;
-  const name = String(q.get('name') || '').slice(0, 200) || null;
-  const { pid, tid } = await cleanLinks(env, user, q.get('page_id'), q.get('topic_id'));
-  const source = SOURCES.includes(q.get('source')) ? q.get('source') : 'upload';
-  const note = String(q.get('note') || '').slice(0, 1000);
-  const key = randomKey(mime);
-  await env.MEDIA.put(key, request.body, { httpMetadata: { contentType: mime, cacheControl: 'public, max-age=31536000, immutable' } });
-  const t = now();
-  const row = await env.DB.prepare(
-    'INSERT INTO social_media (r2_key, kind, mime, size, name, page_id, topic_id, source, note, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?) RETURNING *'
-  ).bind(key, kind, mime, size, name, pid, tid, source, note, user.id, t).first();
-  await audit(env, request, user.id, 'media_uploaded', name || key, { id: row.id, kind, size });
+  const row = await storeMedia(env, request, user, {
+    body: request.body, mime: (request.headers.get('content-type') || '').split(';')[0].trim().toLowerCase(), size: Number(request.headers.get('content-length')),
+    name: q.get('name'), pageId: q.get('page_id'), topicId: q.get('topic_id'), source: q.get('source'), note: q.get('note'),
+  });
   return json({ media: shapeMedia(row) }, 201);
 }
 

@@ -8,6 +8,9 @@ const os = require('os');
 
 const BASE = String(process.env.FARMBASE_URL || 'https://farmbase-social.sfportal.workers.dev').replace(/\/+$/, '');
 const KEY = String(process.env.FARMBASE_KEY || '').trim();
+// Mã API đăng bài (fbk_..., quyền ghi) cho các công cụ fb_*: tải clip, tạo bài chờ duyệt, hẹn giờ. Không bắt buộc.
+const POST_KEY = String(process.env.FARMBASE_POST_KEY || '').trim();
+const MAX_CLIP = 95 * 1024 * 1024;
 // Thư mục làm việc: nhận ~, $HOME, ${HOME} (Claude Desktop có thể truyền nguyên chuỗi chưa thay); đường dẫn tương đối tính từ thư mục nhà.
 function homePath(v) {
   const h = os.homedir();
@@ -18,7 +21,7 @@ function homePath(v) {
 const ROOT = homePath(process.env.FARMBASE_FOLDER);
 const WORK = 'cowork-thiet-ke';
 const MAX_DOWNLOAD = 25 * 1024 * 1024;
-const MIME = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.mp4': 'video/mp4' };
+const MIME = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.gif': 'image/gif' };
 
 const code = (id) => `TK-${String(id).padStart(4, '0')}`;
 const rcode = (id) => `YC-${String(id).padStart(4, '0')}`;
@@ -101,6 +104,58 @@ async function download(url, dest) {
 
 const safeName = (s, fb) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80) || fb;
 
+// ---------- Đăng bài qua API mở (mã fbk_...) ----------
+async function postApi(method, p, { body, raw, type } = {}) {
+  if (!/^fbk_/.test(POST_KEY)) throw new Error('Chưa nhập "Mã API đăng bài" (fbk_..., quyền ghi) trong cài đặt tiện ích. Chủ hệ thống tạo mã ở FarmBase Social, mục Kết nối API, MCP.');
+  const headers = { authorization: `Bearer ${POST_KEY}` };
+  let payload;
+  if (raw) { payload = raw; headers['content-type'] = type; headers['content-length'] = String(raw.length); }
+  else if (body !== undefined) { payload = JSON.stringify(body); headers['content-type'] = 'application/json'; }
+  const res = await fetch(`${BASE}${p}`, { method, headers, body: payload });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(`${data.error || `FarmBase Social trả lỗi ${res.status}`}${data.code ? ` (${data.code})` : ''}`);
+  return data;
+}
+// Các công cụ fb_* (trừ tải file trên máy) gọi thẳng công cụ cùng tên trên máy chủ MCP /api/mcp.
+const REMOTE = { fb_list_pages: 'list_pages', fb_list_posts: 'list_posts', fb_get_post: 'get_post', fb_list_media: 'list_media', fb_suggest_times: 'suggest_times', fb_import_media: 'import_media', fb_create_post: 'create_post', fb_create_posts: 'create_posts', fb_update_post: 'update_post', fb_submit_post: 'submit_post', fb_list_topics: 'list_topics' };
+async function callPostTool(name, a) {
+  if (name === 'fb_upload_file') {
+    const file = resolveIn(a.path);
+    const type = MIME[path.extname(file).toLowerCase()];
+    if (!type) throw new Error('Chỉ tải JPG, PNG, WEBP, GIF hoặc MP4, MOV');
+    const size = fs.statSync(file).size;
+    if (type.startsWith('video/') && size > MAX_CLIP) throw new Error(`Clip ${Math.round(size / 1048576)} MB, tối đa 95 MB: vui lòng xuất lại nhẹ hơn (ví dụ ffmpeg -crf 26) rồi tải lại`);
+    const q = new URLSearchParams({ page_id: String(a.page_id || ''), name: String(a.name || path.basename(file)).slice(0, 200) });
+    if (a.note) q.set('note', String(a.note).slice(0, 900));
+    if (a.source === 'ai') q.set('source', 'ai');
+    return postApi('POST', `/api/v1/media?${q}`, { raw: fs.readFileSync(file), type });
+  }
+  const tool = REMOTE[name];
+  if (!tool) throw new Error(`Không có công cụ ${name}`);
+  const d = await postApi('POST', '/api/mcp', { body: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: tool, arguments: a } } });
+  if (d.error) throw new Error(d.error.message);
+  const r = d.result || {};
+  if (r.isError) throw new Error((r.content || []).map((c) => c.text).join(' ') || 'Lỗi');
+  return r.structuredContent || r.content;
+}
+const PAGE = { type: 'string', description: 'id Fanpage (lấy từ fb_list_pages)' };
+const WHEN = { description: 'Giờ đăng: "2026-12-12T19:30" (giờ Việt Nam) hoặc Unix giây; cách hiện tại ít nhất 15 phút' };
+const POST_PROPS = { page_id: PAGE, message: { type: 'string', description: 'Nội dung bài, chú thích clip' }, media_ids: { type: 'array', items: { type: 'integer' }, description: 'id clip (đúng 1) hoặc ảnh (tối đa 10) từ fb_upload_file' }, as_reel: { type: 'boolean', description: 'Đăng dạng Reels: clip dọc 9:16, 3 đến 90 giây' }, scheduled_at: WHEN, link: { type: 'string' }, action: { type: 'string', enum: ['submit', 'draft'], description: 'submit = chờ duyệt (mặc định), draft = nháp' } };
+const POST_TOOLS = [
+  { name: 'fb_list_pages', description: 'Đăng bài: danh sách Fanpage mã API được dùng (id, tên).', inputSchema: { type: 'object', properties: {} } },
+  { name: 'fb_upload_file', description: 'Đăng bài: tải một clip MP4/MOV (tối đa 95 MB) hoặc ảnh (tối đa 10 MB) từ thư mục làm việc trên máy vào Kho của Fanpage. Trả về media.id để dùng cho fb_create_post. Không cần trình duyệt.', inputSchema: { type: 'object', properties: { page_id: PAGE, path: { type: 'string', description: 'Đường dẫn file trong thư mục làm việc' }, name: { type: 'string' }, note: { type: 'string' }, source: { type: 'string', enum: ['upload', 'ai'] } }, required: ['page_id', 'path'] } },
+  { name: 'fb_import_media', description: 'Đăng bài: nhập clip hoặc ảnh từ link https công khai vào Kho của Fanpage (clip tối đa 300 MB).', inputSchema: { type: 'object', properties: { page_id: PAGE, url: { type: 'string' }, name: { type: 'string' }, note: { type: 'string' } }, required: ['page_id', 'url'] } },
+  { name: 'fb_list_media', description: 'Đăng bài: ảnh, clip đã có trong Kho của Fanpage.', inputSchema: { type: 'object', properties: { page_id: PAGE, kind: { type: 'string', enum: ['image', 'video'] }, limit: { type: 'integer' } }, required: ['page_id'] } },
+  { name: 'fb_suggest_times', description: 'Đăng bài: gợi ý giờ đăng còn trống của Fanpage.', inputSchema: { type: 'object', properties: { page_id: PAGE, days: { type: 'integer' }, n: { type: 'integer' } }, required: ['page_id'] } },
+  { name: 'fb_list_topics', description: 'Đăng bài: chủ đề nội dung của Fanpage.', inputSchema: { type: 'object', properties: { page_id: PAGE }, required: ['page_id'] } },
+  { name: 'fb_create_post', description: 'Đăng bài: tạo bài CHỜ DUYỆT (hoặc nháp) kèm clip/ảnh, Reels, giờ hẹn. Không đăng ngay: nhân sự duyệt trên FarmBase Social.', inputSchema: { type: 'object', properties: POST_PROPS, required: ['page_id', 'message'] } },
+  { name: 'fb_create_posts', description: 'Đăng bài: tạo nhiều bài một lần (tối đa 20), mỗi phần tử như fb_create_post.', inputSchema: { type: 'object', properties: { posts: { type: 'array', items: { type: 'object', properties: POST_PROPS, required: ['page_id', 'message'] } } }, required: ['posts'] } },
+  { name: 'fb_list_posts', description: 'Đăng bài: danh sách bài và trạng thái (draft, pending, scheduled, published, rejected, failed).', inputSchema: { type: 'object', properties: { page_id: PAGE, status: { type: 'string' }, limit: { type: 'integer' } } } },
+  { name: 'fb_get_post', description: 'Đăng bài: xem một bài, trạng thái, lý do từ chối, lỗi đăng.', inputSchema: { type: 'object', properties: { id: { type: 'integer' } }, required: ['id'] } },
+  { name: 'fb_update_post', description: 'Đăng bài: sửa bài nháp/chờ duyệt do mã tạo (nội dung, clip, giờ hẹn, Reels); chỉ gửi trường cần đổi.', inputSchema: { type: 'object', properties: { id: { type: 'integer' }, message: { type: 'string' }, media_ids: { type: 'array', items: { type: 'integer' } }, as_reel: { type: 'boolean' }, scheduled_at: WHEN, link: { type: 'string' } }, required: ['id'] } },
+  { name: 'fb_submit_post', description: 'Đăng bài: gửi duyệt bài nháp do mã tạo.', inputSchema: { type: 'object', properties: { id: { type: 'integer' } }, required: ['id'] } },
+];
+
 const TOOLS = [
   { name: 'list_design_jobs', description: 'Liệt kê việc thiết kế đang chờ trên FarmBase Social (bài trợ lý AI chưa có hình, việc cần sửa, việc thêm phương án). Gọi đầu mỗi lượt.', inputSchema: { type: 'object', properties: {} } },
   { name: 'get_design_job', description: 'Lấy chi tiết một việc: nội dung bài, prompt hình, kích thước, ảnh thật trong Kho ảnh của Trang (có url), quy tắc nhận diện và nội dung, góp ý của nhân sự, hình các vòng trước (tự tải về thư mục làm việc). Trả về thư mục làm việc của việc.', inputSchema: { type: 'object', properties: { job_id: { type: 'integer' } }, required: ['job_id'] } },
@@ -156,6 +211,7 @@ async function callRequestTool(name, a) {
 }
 
 async function callTool(name, a = {}) {
+  if (name && name.startsWith('fb_')) return callPostTool(name, a);
   if (/design_request|request_/.test(name)) return callRequestTool(name, a);
   const id = Math.floor(Number(a.job_id));
   if (name !== 'list_design_jobs' && !(id > 0)) throw new Error('Thiếu job_id');
@@ -197,9 +253,9 @@ async function handle(msg) {
   const { id, method, params } = msg;
   if (id === undefined) return; // thông báo (notifications/initialized...)
   try {
-    if (method === 'initialize') return send({ jsonrpc: '2.0', id, result: { protocolVersion: params?.protocolVersion || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'farmbase-thiet-ke', version: '1.1.0' } } });
+    if (method === 'initialize') return send({ jsonrpc: '2.0', id, result: { protocolVersion: params?.protocolVersion || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'farmbase-thiet-ke', version: '1.2.0' } } });
     if (method === 'ping') return send({ jsonrpc: '2.0', id, result: {} });
-    if (method === 'tools/list') return send({ jsonrpc: '2.0', id, result: { tools: TOOLS } });
+    if (method === 'tools/list') return send({ jsonrpc: '2.0', id, result: { tools: [...TOOLS, ...POST_TOOLS] } });
     if (method === 'tools/call') {
       try {
         const out = await callTool(params?.name, params?.arguments || {});
@@ -227,4 +283,4 @@ process.stdin.on('data', (chunk) => {
     handle(msg);
   }
 });
-module.exports = { resolveIn, safeName, callTool };
+module.exports = { resolveIn, safeName, callTool, TOOLS, POST_TOOLS };
