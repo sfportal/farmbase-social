@@ -54,9 +54,12 @@ function shape(row, t) {
     fb_post_id: row.fb_post_id, reject_reason: row.reject_reason, last_error: row.last_error,
     created_by: row.created_by, created_by_name: row.created_by_name || row.created_by_email,
     approved_by_name: row.approved_by_name, created_at: row.created_at, updated_at: row.updated_at,
-    topic_id: row.topic_id || null, ai: row.ai_meta ? (() => { try { return JSON.parse(row.ai_meta); } catch { return null; } })() : null,
+    as_reel: !!row.as_reel, topic_id: row.topic_id || null, ai: row.ai_meta ? (() => { try { return JSON.parse(row.ai_meta); } catch { return null; } })() : null,
   };
 }
+
+// Cờ "đăng dạng Reels": không gửi thì giữ như cũ.
+const reelFlag = (body, row) => (body.as_reel === undefined ? (row.as_reel ? 1 : 0) : body.as_reel ? 1 : 0);
 
 const parseIds = (s) => { try { const a = JSON.parse(s || '[]'); return Array.isArray(a) ? a : []; } catch { return []; } };
 
@@ -241,9 +244,9 @@ export async function createContent(request, env, user) {
   const created = [];
   for (const pageId of pageIds) {
     const r = await env.DB.prepare(
-      `INSERT INTO social_content (page_id, message, link, image_url, media_ids, scheduled_at, status, created_by, created_at, updated_at, ai_meta)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?) RETURNING id`
-    ).bind(pageId, msgFor(pageId), f.link, f.image_url, mediaIds, f.scheduled_at, status, user.id, t, t, aiMeta).first();
+      `INSERT INTO social_content (page_id, message, link, image_url, media_ids, scheduled_at, status, created_by, created_at, updated_at, ai_meta, as_reel)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`
+    ).bind(pageId, msgFor(pageId), f.link, f.image_url, mediaIds, f.scheduled_at, status, user.id, t, t, aiMeta, body.as_reel ? 1 : 0).first();
     created.push(r.id);
   }
   await audit(env, request, user.id, action === 'submit' ? 'post_submitted' : 'post_created', snippet(f.message), { ids: created, pages: pageIds });
@@ -279,8 +282,8 @@ export async function updateContent(request, env, user, id) {
   // Biên tập viên sửa bài đang chờ duyệt hoặc bị từ chối: quay về nháp để gửi duyệt lại.
   const status = isManager(user) ? row.status : 'draft';
   await env.DB.prepare(
-    'UPDATE social_content SET message = ?, link = ?, image_url = ?, media_ids = ?, scheduled_at = ?, status = ?, reject_reason = NULL, updated_at = ? WHERE id = ?'
-  ).bind(f.message, f.link, f.image_url, mediaIds, f.scheduled_at, status, t, row.id).run();
+    'UPDATE social_content SET message = ?, link = ?, image_url = ?, media_ids = ?, scheduled_at = ?, status = ?, as_reel = ?, reject_reason = NULL, updated_at = ? WHERE id = ?'
+  ).bind(f.message, f.link, f.image_url, mediaIds, f.scheduled_at, status, reelFlag(body, row), t, row.id).run();
   await saveAiMedia(env, row, body.ai_media);
   await audit(env, request, user.id, 'post_updated', snippet(f.message), { id: row.id });
   return json({ item: shape(await loadItem(env, user, row.id), t) });
@@ -298,7 +301,7 @@ async function updateScheduled(request, env, user, row) {
   if (!f.scheduled_at || f.scheduled_at < t + MIN_SCHEDULE) {
     throw new HttpError(400, 'Bài hẹn giờ cần giờ đăng cách hiện tại ít nhất 10 phút. Muốn đăng ngay, bấm Hủy lịch rồi Duyệt và đăng.', 'bad_time');
   }
-  const next = { ...row, message: f.message, link: f.link, image_url: f.image_url, media_ids: mediaIds, scheduled_at: f.scheduled_at };
+  const next = { ...row, message: f.message, link: f.link, image_url: f.image_url, media_ids: mediaIds, scheduled_at: f.scheduled_at, as_reel: reelFlag(body, row) };
   const token = await pageToken(env, row.page_id);
   const data = await sendToFacebook(env, request, next, token, true);
   const newId = data.post_id || data.id;
@@ -309,8 +312,8 @@ async function updateScheduled(request, env, user, row) {
     }
   }
   await env.DB.prepare(
-    'UPDATE social_content SET message = ?, link = ?, image_url = ?, media_ids = ?, scheduled_at = ?, fb_post_id = ?, last_error = NULL, updated_at = ? WHERE id = ?'
-  ).bind(f.message, f.link, f.image_url, mediaIds, f.scheduled_at, newId, t, row.id).run();
+    'UPDATE social_content SET message = ?, link = ?, image_url = ?, media_ids = ?, scheduled_at = ?, as_reel = ?, fb_post_id = ?, last_error = NULL, updated_at = ? WHERE id = ?'
+  ).bind(f.message, f.link, f.image_url, mediaIds, f.scheduled_at, next.as_reel, newId, t, row.id).run();
   await saveAiMedia(env, row, body.ai_media);
   await audit(env, request, user.id, 'post_rescheduled', snippet(f.message), { id: row.id, page: row.page_name, fb_post_id: newId, old_fb_post_id: row.fb_post_id });
   return json({ item: shape(await loadItem(env, user, row.id), t) });
@@ -461,6 +464,7 @@ async function sendToFacebook(env, request, row, token, scheduled) {
 
   if (video) {
     if (!mediaEnabled(env)) throw new HttpError(503, 'Chưa bật kho lưu ảnh, video', 'no_storage');
+    if (row.as_reel) return sendReel(env, row, token, mediaUrl(request, video.r2_key), caption, scheduled);
     const params = { access_token: token, file_url: mediaUrl(request, video.r2_key), ...sched };
     if (caption) params.description = caption;
     const d = await fbCall(env, 'POST', `${row.page_id}/videos`, params, videoBase(env));
@@ -485,6 +489,21 @@ async function sendToFacebook(env, request, row, token, scheduled) {
   if (row.message) params.message = row.message;
   if (row.link) params.link = row.link;
   return fbCall(env, 'POST', `${row.page_id}/feed`, params);
+}
+
+// Reels (API Reels Publishing của Trang): mở phiên tải, Facebook tự lấy file theo file_url qua máy chủ rupload,
+// rồi kết thúc với trạng thái PUBLISHED hoặc SCHEDULED. Trả id video (dùng để hủy lịch như video thường).
+const ruploadBase = (env) => `${env.FB_GRAPH_BASE || 'https://rupload.facebook.com'}/video-upload/${env.FB_API_VERSION || 'v27.0'}`;
+async function sendReel(env, row, token, fileUrl, caption, scheduled) {
+  const start = await fbCall(env, 'POST', `${row.page_id}/video_reels`, { access_token: token, upload_phase: 'start' });
+  const res = await fetch(`${ruploadBase(env)}/${start.video_id}`, { method: 'POST', headers: { authorization: `OAuth ${token}`, file_url: fileUrl } });
+  const up = await res.json().catch(() => ({}));
+  if (!res.ok || up.error || up.success === false) throw new HttpError(502, `Facebook không nhận được video Reels: ${up.error?.message || up.debug_info?.message || res.status}`, 'facebook');
+  const params = { access_token: token, video_id: start.video_id, upload_phase: 'finish', video_state: scheduled ? 'SCHEDULED' : 'PUBLISHED' };
+  if (scheduled) params.scheduled_publish_time = String(row.scheduled_at);
+  if (caption) params.description = caption;
+  await fbCall(env, 'POST', `${row.page_id}/video_reels`, params);
+  return { id: start.video_id };
 }
 
 // Video tải lên qua máy chủ riêng graph-video của Facebook.
