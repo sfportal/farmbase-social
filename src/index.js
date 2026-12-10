@@ -22,6 +22,7 @@ import * as videos from './routes/videos.js';
 import * as cowork from './routes/cowork.js';
 import * as dreq from './routes/design-requests.js';
 import * as openapi from './routes/openapi.js';
+import * as sat from './routes/satellite.js';
 
 // [method, mẫu đường dẫn, hàm, tùy chọn]
 // machine: Cowork (Claude Desktop) gọi bằng mã kết nối Bearer, không cookie nên không cần kiểm tra cùng nguồn; mã kết nối chỉ mở được các API này ·
@@ -156,6 +157,24 @@ const ROUTES = [
   ['PATCH', '/api/competitors/:id', competitors.updateCompetitor],
   ['DELETE', '/api/competitors/:id', competitors.deleteCompetitor],
   ['POST', '/api/competitors/:id/items', competitors.addItem],
+  ['GET', '/api/satellite', sat.listChannels],
+  ['POST', '/api/satellite/seed', sat.seedCoPham],
+  ['GET', '/api/satellite/items', sat.listItems],
+  ['POST', '/api/satellite/channels', sat.createChannel],
+  ['GET', '/api/satellite/channels/:id', sat.getChannel],
+  ['PATCH', '/api/satellite/channels/:id', sat.updateChannel],
+  ['DELETE', '/api/satellite/channels/:id', sat.deleteChannel],
+  ['POST', '/api/satellite/channels/:id/accounts', sat.addAccount],
+  ['POST', '/api/satellite/channels/:id/items', sat.addItem],
+  ['POST', '/api/satellite/channels/:id/links', sat.addLink],
+  ['PATCH', '/api/satellite/accounts/:id', sat.updateAccount],
+  ['DELETE', '/api/satellite/accounts/:id', sat.deleteAccount],
+  ['PATCH', '/api/satellite/items/:id', sat.updateItem],
+  ['DELETE', '/api/satellite/items/:id', sat.deleteItem],
+  ['POST', '/api/satellite/items/:id/posts', sat.addPost],
+  ['PATCH', '/api/satellite/posts/:id', sat.updatePost],
+  ['DELETE', '/api/satellite/posts/:id', sat.deletePost],
+  ['DELETE', '/api/satellite/links/:id', sat.deleteLink],
   ['GET', '/api/videos', videos.listVideos],
   ['PUT', '/api/videos/keywords', videos.saveKeywords],
   ['POST', '/api/videos', videos.addVideo],
@@ -232,6 +251,11 @@ async function handleApi(request, env) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    // Liên kết rút gọn của kênh vệ tinh: /r/<mã> chuyển tới trang đích kèm UTM và đếm lượt bấm.
+    const short = url.pathname.match(/^\/r\/([^/]+)\/?$/);
+    if (short && (request.method === 'GET' || request.method === 'HEAD')) {
+      try { return await sat.redirect(request, env, short[1]); } catch (e) { console.error('redirect', e?.message); return Response.redirect(`${url.origin}/`, 302); }
+    }
     if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
     let res;
     try {

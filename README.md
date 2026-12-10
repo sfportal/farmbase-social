@@ -22,6 +22,7 @@ Chạy trên Cloudflare Workers + D1 (gói miễn phí; dùng chung D1 `farmbase
 | Thêm | Chủ đề nội dung theo Fanpage (chủ đề, chủ đề con, hook, thông điệp, CTA, dữ kiện, hình/video, prompt, storyboard, gợi ý ads), bộ mẫu Chiến dịch 10.000 ha và FarmBase | Xong |
 | Thêm | Kho kiến thức (tài liệu, tin tức tự đọc, góp ý), đề xuất cập nhật chủ đề | Xong |
 | Thêm | Trợ lý AI 7h00 mỗi sáng: kế hoạch tuần, 1–2 bài cho ngày mai chờ duyệt, tự kiểm tra, lý do, gợi ý website, góp ý để viết lại | Xong |
+| Thêm | Kênh vệ tinh (menu "Kênh vệ tinh"): kênh, tài khoản nền tảng, trụ nội dung, lịch tuần, video từ ý tưởng tới đã đăng, số liệu từng bài, gợi ý làm series (quy tắc 1,5 lần), liên kết rút gọn `/r/<mã>` gắn UTM và đếm lượt bấm theo ngày, lịch video mọi kênh | Xong |
 | 4 | CRM mini, ghi đơn, báo cáo tuần | Chưa làm |
 
 ## API
@@ -32,6 +33,10 @@ Hẹn giờ dùng `scheduled_publish_time` của Facebook (10 phút đến 30 ng
 | Phương thức | Đường dẫn | Quyền |
 | --- | --- | --- |
 | GET | `/api/health` | Công khai |
+| GET | `/r/:code` | Công khai: liên kết rút gọn của kênh vệ tinh, chuyển tới trang đích kèm UTM, đếm lượt bấm (bỏ qua trình xem trước link) |
+| GET | `/api/satellite`, `/api/satellite/channels/:id`, `/api/satellite/items?from=&days=` | Trừ CSKH |
+| POST, PATCH | `/api/satellite/channels[/:id]`, `/api/satellite/seed`, `/api/satellite/channels/:id/accounts`, `DELETE /api/satellite/items/:id`, `/posts/:id`, `/links/:id`, `/accounts/:id` | Chủ hệ thống, Quản lý (xóa kênh: Chủ hệ thống) |
+| POST, PATCH | `/api/satellite/channels/:id/items`, `/channels/:id/links`, `/items/:id[/posts]`, `/posts/:id`, `PATCH /accounts/:id` (người theo dõi) | Trừ CSKH |
 | POST | `/api/auth/login` | Công khai |
 | POST | `/api/auth/logout` | Công khai |
 | GET | `/api/auth/me` | Công khai (trả `user: null` khi chưa đăng nhập) |

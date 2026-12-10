@@ -155,7 +155,7 @@ function sql(command) {
 
 // Làm sạch D1 cục bộ và thêm 2 Fanpage giả để thử phân quyền.
 // Chạy lại nhiều lần được: xóa cả dữ liệu do lần chạy trước tạo (giữ 11 đối thủ, mẫu quảng cáo có sẵn trong migration).
-sql("PRAGMA defer_foreign_keys = ON; DELETE FROM social_design_request_files; DELETE FROM social_design_requests; DELETE FROM social_media; DELETE FROM social_videos; DELETE FROM social_competitor_items WHERE source != 'manual' OR created_by IS NOT NULL OR competitor_id IN (SELECT id FROM social_competitors WHERE created_by IS NOT NULL); DELETE FROM social_competitors WHERE created_by IS NOT NULL; UPDATE social_competitors SET last_fetch_at = NULL, last_error = NULL, feed_url = NULL, feed_type = NULL; DELETE FROM social_design_files; DELETE FROM social_design_jobs; DELETE FROM social_api_keys; DELETE FROM social_topic_suggestions; DELETE FROM social_plans; DELETE FROM social_knowledge; UPDATE social_content SET topic_id = NULL; DELETE FROM social_topics; DELETE FROM social_sources; DELETE FROM social_messages; DELETE FROM social_conversations; DELETE FROM social_settings; DELETE FROM social_content; DELETE FROM social_sessions; DELETE FROM social_user_pages; DELETE FROM social_oauth_states; DELETE FROM social_audit_log; DELETE FROM social_pages; DELETE FROM social_users;");
+sql("PRAGMA defer_foreign_keys = ON; DELETE FROM social_sat_clicks; DELETE FROM social_sat_links; DELETE FROM social_sat_posts; DELETE FROM social_sat_items; DELETE FROM social_sat_accounts; DELETE FROM social_sat_channels; DELETE FROM social_design_request_files; DELETE FROM social_design_requests; DELETE FROM social_media; DELETE FROM social_videos; DELETE FROM social_competitor_items WHERE source != 'manual' OR created_by IS NOT NULL OR competitor_id IN (SELECT id FROM social_competitors WHERE created_by IS NOT NULL); DELETE FROM social_competitors WHERE created_by IS NOT NULL; UPDATE social_competitors SET last_fetch_at = NULL, last_error = NULL, feed_url = NULL, feed_type = NULL; DELETE FROM social_design_files; DELETE FROM social_design_jobs; DELETE FROM social_api_keys; DELETE FROM social_topic_suggestions; DELETE FROM social_plans; DELETE FROM social_knowledge; UPDATE social_content SET topic_id = NULL; DELETE FROM social_topics; DELETE FROM social_sources; DELETE FROM social_messages; DELETE FROM social_conversations; DELETE FROM social_settings; DELETE FROM social_content; DELETE FROM social_sessions; DELETE FROM social_user_pages; DELETE FROM social_oauth_states; DELETE FROM social_audit_log; DELETE FROM social_pages; DELETE FROM social_users;");
 const KEY = 'khoa-thu-nghiem-chi-dung-tren-may';
 const encA = await encryptSecret('ma-trang-111', KEY);
 const encB = await encryptSecret('ma-trang-222', KEY);
@@ -1413,6 +1413,79 @@ step('lịch đăng: gửi duyệt, từ chối, duyệt đăng ảnh, chọn Tr
   step('kho ảnh, video hơn 100 file, lịch đăng gắn hơn 100 file');
 }
 
+// Kênh vệ tinh: tạo kênh mẫu, tài khoản, video, ghi nhận đăng, liên kết rút gọn đếm lượt bấm, đúng quyền
+{
+  r = await viewer.req('/api/satellite/seed', { method: 'POST', body: {} });
+  assert.equal(r.status, 403, 'biên tập không tạo kênh');
+  r = await owner.req('/api/satellite/seed', { method: 'POST', body: {} });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  const chId = r.data.id;
+  r = await owner.req('/api/satellite/seed', { method: 'POST', body: {} });
+  assert.equal(r.status, 409, 'không tạo trùng kênh mẫu');
+  r = await owner.req(`/api/satellite/channels/${chId}/accounts`, { method: 'POST', body: { platform: 'facebook', name: 'Cô Pham Chú Bây', url: 'https://www.facebook.com/copham.chubay', page_id: '111', followers: '1.200' } });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  const fbAcc = r.data.id;
+  r = await owner.req(`/api/satellite/channels/${chId}/accounts`, { method: 'POST', body: { platform: 'tiktok', name: '@cophamchubay', url: 'javascript:alert(1)' } });
+  assert.equal(r.status, 400, 'chặn link không phải http(s)');
+  r = await owner.req(`/api/satellite/channels/${chId}/accounts`, { method: 'POST', body: { platform: 'tiktok', name: '@cophamchubay', url: 'https://www.tiktok.com/@cophamchubay' } });
+  assert.equal(r.status, 201);
+  r = await viewer.req(`/api/satellite/channels/${chId}`);
+  assert.equal(r.status, 200);
+  assert.equal(r.data.items.length, 6, 'kênh mẫu có 6 video V10–V15');
+  assert.equal(r.data.channel.pillars.length, 8);
+  assert.equal(r.data.accounts.find((a) => a.id === fbAcc).followers, 1200);
+  const v10 = r.data.items.find((i) => i.code === 'V10');
+  r = await viewer.req(`/api/satellite/channels/${chId}/items`, { method: 'POST', body: { code: 'V16', title: 'Đúng hay sai: tưới đêm làm thối rễ?', pillar: 1, status: 'cho_dang', plan_date: '2026-12-14', style: 'Gameshow' } });
+  assert.equal(r.status, 201, 'biên tập thêm được video');
+  const v16 = r.data.id;
+  r = await viewer.req(`/api/satellite/items/${v10.id}/posts`, { method: 'POST', body: { account_id: fbAcc, url: 'https://www.facebook.com/reel/123', posted_date: '2026-12-08', views: '2.400', comments: 18, shares: 9, follows: 30 } });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  const postId = r.data.id;
+  r = await viewer.req(`/api/satellite/posts/${postId}`, { method: 'PATCH', body: { views: 5000, comments: 30, shares: 20 } });
+  assert.equal(r.status, 200);
+  r = await viewer.req(`/api/satellite/items/${v16}`, { method: 'DELETE' });
+  assert.equal(r.status, 403, 'biên tập không xóa video');
+  r = await viewer.req(`/api/satellite/channels/${chId}/links`, { method: 'POST', body: { item_id: v10.id, platform: 'facebook', label: 'V10 Reels' } });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  const link = r.data.link;
+  assert.ok(link.short_url.endsWith(`/r/${link.code}`));
+  r = await fetch(`${BASE}/r/${link.code}`, { redirect: 'manual', headers: { 'user-agent': 'facebookexternalhit/1.1' } });
+  assert.equal(r.status, 302, 'trình đọc link vẫn được chuyển hướng');
+  r = await fetch(`${BASE}/r/${link.code}`, { redirect: 'manual', headers: { 'user-agent': 'Mozilla/5.0 (iPhone) Mobile Safari' } });
+  assert.equal(r.status, 302);
+  const loc = new URL(r.headers.get('location'));
+  assert.equal(loc.origin, BASE, 'trang đích mặc định là trang chủ hệ thống');
+  assert.equal(loc.searchParams.get('utm_campaign'), 'co-pham-chu-bay');
+  assert.equal(loc.searchParams.get('utm_medium'), 'facebook');
+  assert.equal(loc.searchParams.get('utm_content'), `video-${v10.id}`);
+  r = await fetch(`${BASE}/r/khongco`, { redirect: 'manual' });
+  assert.equal(r.status, 404);
+  r = await owner.req(`/api/satellite/channels/${chId}`);
+  const v10b = r.data.items.find((i) => i.id === v10.id);
+  assert.equal(v10b.status, 'da_dang', 'ghi nhận đăng thì video chuyển sang Đã đăng');
+  assert.equal(v10b.stats.views, 5000);
+  assert.equal(v10b.stats.eng_per_1k, 10);
+  assert.equal(v10b.stats.follows, 30, 'sửa số liệu giữ các số không gửi lên');
+  assert.equal(r.data.links[0].clicks, 1, 'chỉ đếm lượt bấm của người thật');
+  assert.equal(r.data.totals.clicks_7, 1);
+  assert.equal(r.data.pillars[0].pillar, 1);
+  r = await owner.req('/api/satellite');
+  assert.equal(r.data.channels[0].totals.views, 5000);
+  r = await owner.req('/api/satellite/items?from=2026-12-01&days=35');
+  assert.ok(r.data.items.some((i) => i.code === 'V16' && i.plan_date === '2026-12-14'), 'lịch video có V16');
+  assert.ok(r.data.items.some((i) => i.code === 'V11' && !i.plan_date), 'lịch có video chưa xếp ngày');
+  r = await owner.req('/api/satellite/channels', { method: 'POST', body: { name: 'Kênh thử', landing_url: 'http://localhost:8790/dich-vu', pillars: 'Trụ A\nTrụ B' } });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  const ch2 = r.data.id;
+  r = await viewer.req(`/api/satellite/channels/${ch2}`, { method: 'DELETE' });
+  assert.equal(r.status, 403);
+  r = await owner.req(`/api/satellite/channels/${ch2}`, { method: 'DELETE' });
+  assert.equal(r.status, 200);
+  r = await owner.req('/api/audit');
+  assert.ok(r.data.entries.some((a) => a.action === 'sat_link_added'), 'ghi nhật ký');
+  step('kênh vệ tinh: kênh mẫu, video, số liệu, liên kết đếm lượt bấm, quyền');
+}
+
 // Theo dõi đối thủ: danh sách ban đầu, link Ad Library, dán link, AI phân tích, tự lấy website và tin báo, tổng hợp, đúng quyền
 {
   r = await owner.req('/api/competitors');
@@ -1534,12 +1607,33 @@ for (const [label, viewport] of [['may-tinh', { width: 1366, height: 860 }], ['d
   await page.fill('#password', NEW_ADMIN_PW);
   await page.click('button.btn');
   await page.waitForSelector('.stat');
-  for (const route of ['tong-quan', 'hop-thu', 'lich-dang', 'quy-dinh', 'fanpage', 'bai-dang', 'bao-cao', 'quang-cao', 'nguon-noi-dung', 'video-tham-khao', 'doi-thu', 'chu-de', 'tro-ly', 'kho-media', 'anh-thanh-prompt', 'yeu-cau-thiet-ke', 'nhan-vien', 'nhat-ky', 'ket-noi-api', 'tai-khoan']) {
+  for (const route of ['tong-quan', 'hop-thu', 'lich-dang', 'quy-dinh', 'fanpage', 'bai-dang', 'bao-cao', 'quang-cao', 'nguon-noi-dung', 'video-tham-khao', 'doi-thu', 'chu-de', 'tro-ly', 'kho-media', 'anh-thanh-prompt', 'yeu-cau-thiet-ke', 'kenh-ve-tinh', 'lich-ve-tinh', 'nhan-vien', 'nhat-ky', 'ket-noi-api', 'tai-khoan']) {
     await page.goto(`${BASE}/#/${route}`);
-    await page.waitForTimeout(['bai-dang', 'lich-dang', 'quang-cao', 'bao-cao', 'nguon-noi-dung', 'video-tham-khao', 'doi-thu', 'chu-de', 'tro-ly', 'kho-media', 'yeu-cau-thiet-ke'].includes(route) ? 1200 : 500);
+    await page.waitForTimeout(['bai-dang', 'lich-dang', 'quang-cao', 'bao-cao', 'nguon-noi-dung', 'video-tham-khao', 'doi-thu', 'chu-de', 'tro-ly', 'kho-media', 'yeu-cau-thiet-ke', 'kenh-ve-tinh', 'lich-ve-tinh'].includes(route) ? 1200 : 500);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     assert.ok(overflow <= 1, `${label} ${route}: tràn ngang ${overflow}px`);
     await page.screenshot({ path: `test-output/${label}-${route}.png`, fullPage: true });
+  }
+  // Kênh vệ tinh: trang chi tiết từng thẻ
+  {
+    const chId = await page.evaluate(async () => (await (await fetch('/api/satellite')).json()).channels[0].id);
+    for (const tab of ['video', 'link', 'acc', 'plan']) {
+      await page.goto(`${BASE}/#/tong-quan`);
+      await page.goto(`${BASE}/#/kenh-ve-tinh?id=${chId}`);
+      await page.waitForSelector('[data-stab]');
+      await page.click(`[data-stab="${tab}"]`);
+      await page.waitForSelector(`[data-stab="${tab}"].on`);
+      await page.waitForTimeout(300);
+      const ov = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      assert.ok(ov <= 1, `${label} kênh vệ tinh ${tab}: tràn ngang ${ov}px`);
+      await page.screenshot({ path: `test-output/${label}-kenh-ve-tinh-${tab}.png`, fullPage: true });
+    }
+    await page.click('[data-stab="video"]');
+    await page.waitForSelector('[data-spadd]');
+    await page.click('[data-spadd]');
+    await page.waitForSelector('#sp-views');
+    await page.screenshot({ path: `test-output/${label}-kenh-ve-tinh-so-lieu.png` });
+    await page.keyboard.press('Escape');
   }
   // Thư viện prompt: trang độc lập, mở từ menu, email liên hệ điền từ máy chủ
   await page.goto(`${BASE}/prompt/`);

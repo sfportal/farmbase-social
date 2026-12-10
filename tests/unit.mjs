@@ -144,4 +144,26 @@ assert.equal(enforceStyle('Chào bà con.\n\nDakLak FarmBase', { strip: true }),
   assert.equal(fetchCost({ keywords: 'X', website: 'https://a.vn', feed_type: 'none', feed_checked_at: T - 86400 }, T), 1, 'website không có RSS: 7 ngày mới dò lại');
   assert.equal(fetchCost({ keywords: 'X', website: 'https://a.vn', feed_type: 'none', feed_checked_at: T - 8 * 86400 }, T), 15);
 }
+// Kênh vệ tinh: slug không dấu, UTM, nhận diện trình đọc link, quy tắc 1,5 lần, ngày giờ Việt Nam, kênh mẫu đúng quy tắc nội dung
+{
+  const { slugify, withUtm, isBot, summarize, vnDay, COPHAM } = await import('../src/routes/satellite.js');
+  assert.equal(slugify('Cô Pham & Chú Bây'), 'co-pham-chu-bay');
+  assert.equal(slugify('Đồng Đất Việt!'), 'dong-dat-viet');
+  assert.equal(withUtm('https://farmbase.vn/dich-vu?a=1', { channelSlug: 'co-pham-chu-bay', platform: 'tiktok', itemId: 7 }), 'https://farmbase.vn/dich-vu?a=1&utm_source=ve-tinh&utm_medium=tiktok&utm_campaign=co-pham-chu-bay&utm_content=video-7');
+  assert.ok(withUtm('https://a.vn/?utm_source=rieng', { channelSlug: 'x' }).includes('utm_source=rieng'), 'giữ UTM có sẵn');
+  assert.ok(isBot('facebookexternalhit/1.1') && isBot('') && isBot('Zalo preview') && !isBot('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 [FBAN/FBIOS]'));
+  assert.equal(vnDay(Date.parse('2026-12-10T18:00:00Z') / 1000), '2026-12-11', 'sau 17h UTC là ngày hôm sau ở Việt Nam');
+  const items = [1, 2, 3, 4].map((id) => ({ id, pillar: id <= 2 ? 1 : 2, status: 'da_dang' }));
+  const posts = [{ item_id: 1, views: 1000, comments: 5, shares: 5 }, { item_id: 2, views: 1000, comments: 4, shares: 6 }, { item_id: 3, views: 1000, comments: 9, shares: 9 }, { item_id: 4, views: 100, comments: 50, shares: 50 }];
+  const sm = summarize(items, posts, [{ clicks: 9 }], [{ day: vnDay(), n: 3 }, { day: '2000-01-01', n: 5 }]);
+  assert.equal(sm.itemStats[4].eng_per_1k, null, 'dưới 200 lượt xem chưa tính');
+  assert.equal(sm.itemStats[3].series, false, '3 video: 18 so với trung bình 12,7 chưa đủ 1,5 lần');
+  const sm2 = summarize([...items, { id: 5, pillar: 1 }], [...posts, { item_id: 5, views: 1000, comments: 5, shares: 5 }, { item_id: 3, views: 0, comments: 20, shares: 0 }]);
+  assert.equal(sm2.itemStats[3].series, true, 'vượt 1,5 lần trung bình kênh thì gợi ý làm series');
+  assert.equal(sm.totals.clicks_7, 3); assert.equal(sm.totals.clicks_all, 9);
+  assert.deepEqual(sm.pillars.map((p) => [p.pillar, p.videos]), [[1, 2], [2, 2]]);
+  const all = JSON.stringify(COPHAM);
+  assert.ok(!/\bha\b|hecta|nông hộ|hộ dân|cấp mã|DurianBase|0911/i.test(all), 'kênh mẫu không nêu diện tích, số hộ, cấp mã, số Mrs Ngọc');
+  assert.equal(COPHAM.pillars.length, 8); assert.equal(COPHAM.items.length, 6);
+}
 console.log('unit: đạt');

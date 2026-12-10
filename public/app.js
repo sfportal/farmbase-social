@@ -117,6 +117,7 @@ const I = {
   menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
   play: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="m10 9 5 3-5 3z"/>',
   spy: '<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.4-4.4M8 11h6M11 8v6"/>',
+  sat: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><circle cx="12" cy="12" r="8" stroke-dasharray="3 3"/>',
   media: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="M21 16l-5-5-8 8"/>',
 };
 const icon = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${I[k]}</svg>`;
@@ -134,6 +135,7 @@ function navItems() {
     { r: 'thu-vien-prompt', href: '/prompt/', label: 'Thư viện prompt', ic: 'lib', sec: 'Nội dung' },
     ...(staff ? [{ r: 'anh-thanh-prompt', label: 'Ảnh, video thành prompt', ic: 'media', sec: 'Nội dung' }] : []),
     ...(me.design_req?.on ? [{ r: 'yeu-cau-thiet-ke', label: 'Yêu cầu thiết kế', ic: 'ai', sec: 'Nội dung' }] : []),
+    ...(staff ? [{ r: 'kenh-ve-tinh', label: 'Các kênh vệ tinh', ic: 'sat', sec: 'Kênh vệ tinh' }, { r: 'lich-ve-tinh', label: 'Lịch video vệ tinh', ic: 'cal', sec: 'Kênh vệ tinh' }] : []),
     { r: 'bai-dang', label: 'Bài đăng', ic: 'post', sec: 'Hiệu quả' },
     { r: 'bao-cao', label: 'Báo cáo', ic: 'report', sec: 'Hiệu quả' },
     ...(staff ? [{ r: 'doi-thu', label: 'Theo dõi đối thủ', ic: 'spy', sec: 'Hiệu quả' }] : []),
@@ -642,6 +644,281 @@ function openCompetitor(c) {
       catch (err) { m.querySelector('#cfmsg').innerHTML = `<div class="alert err">${esc(err.message)}</div>`; e.target.disabled = false; }
     };
   });
+}
+
+// ---------- Kênh vệ tinh ----------
+// Các kênh nội dung riêng (ví dụ "Cô Pham & Chú Bây") tạo lượt xem tự nhiên, sau này chạy quảng cáo và dẫn về trang dịch vụ.
+const SAT_ST_CLS = { chuan_bi: 'warn', dang_chay: '', tam_dung: 'off' };
+const SAT_IT_CLS = { y_tuong: 'off', kich_ban: 'off', dang_lam: 'warn', cho_dang: 'warn', da_dang: '', bo: 'off' };
+const SAT_DAYS = ['', 'Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy', 'Chủ nhật'];
+const satState = { tab: 'video', status: '' };
+const satCopy = async (txt) => { try { await navigator.clipboard.writeText(txt); toast('Đã sao chép'); } catch { toast('Không sao chép được, vui lòng chép tay'); } };
+const satDate = (d) => (d ? d.split('-').reverse().join('/') : '');
+const satAcc = (a, P) => {
+  const f = a.page_followers ?? a.followers;
+  const label = `${esc(P[a.platform] || a.platform)}${a.name || a.page_name ? `: ${esc(a.name || a.page_name)}` : ''}${f !== null && f !== undefined ? ` · ${fmtNum(f)} theo dõi` : ''}`;
+  return a.url ? `<a class="badge" href="${esc(a.url)}" target="_blank" rel="noopener noreferrer">${label} ↗</a>` : `<span class="badge">${label}</span>`;
+};
+
+async function viewSatellite() {
+  layout('kenh-ve-tinh', 'Kênh vệ tinh', 'Các kênh nội dung riêng tạo lượt xem tự nhiên, sau đó chạy quảng cáo và dẫn người xem về trang dịch vụ', '<div class="muted">Đang tải…</div>');
+  const d = await api('/api/satellite');
+  const v = document.getElementById('view');
+  const hasCoPham = d.channels.some((c) => c.slug === 'co-pham-chu-bay');
+  document.querySelector('.top .row').innerHTML = d.can_edit ? `${hasCoPham ? '' : '<button class="btn ghost" id="satseed">Tạo kênh Cô Pham &amp; Chú Bây</button>'}<button class="btn" id="satadd">Thêm kênh</button>` : '';
+  const sum = d.channels.reduce((a, c) => ({ run: a.run + (c.status === 'dang_chay' ? 1 : 0), posted: a.posted + c.totals.posted, views: a.views + c.totals.views, c7: a.c7 + c.totals.clicks_7 }), { run: 0, posted: 0, views: 0, c7: 0 });
+  const cards = d.channels.map((c) => `<div class="card satcard"><div class="row"><h2 class="grow" style="margin:0"><a href="#/kenh-ve-tinh?id=${c.id}">${esc(c.name)}</a></h2><span class="badge ${SAT_ST_CLS[c.status]}">${esc(d.statuses[c.status])}</span></div>
+      ${c.description ? `<p class="muted small">${esc(c.description.slice(0, 220))}${c.description.length > 220 ? '…' : ''}</p>` : ''}
+      <div class="row small">${c.accounts.length ? c.accounts.map((a) => satAcc(a, d.platforms)).join('') : '<span class="muted">Chưa thêm tài khoản nền tảng</span>'}</div>
+      <div class="satnums"><div><b>${fmtNum(c.totals.videos)}</b><span>video</span></div><div><b>${fmtNum(c.totals.posted)}</b><span>đã đăng</span></div><div><b>${fmtNum(c.totals.views)}</b><span>lượt xem</span></div><div><b>${c.totals.eng_avg_per_1k ?? '–'}</b><span>bình luận + chia sẻ / 1.000 xem</span></div><div><b>${fmtNum(c.totals.clicks_7)}</b><span>lượt bấm 7 ngày</span></div></div>
+      ${c.upcoming.length ? `<div class="small"><b>7 ngày tới:</b> ${c.upcoming.map((i) => `${satDate(i.plan_date)} ${esc(i.code ? `${i.code} · ` : '')}${esc(i.title)}`).join(' · ')}</div>` : ''}
+      <div class="row" style="margin-top:10px"><a class="btn sm" href="#/kenh-ve-tinh?id=${c.id}">Quản lý kênh</a></div></div>`).join('');
+  v.innerHTML = `<div class="satstat">
+      <div class="card stat"><span class="n">${sum.run}</span><span class="muted small">kênh đang chạy / ${d.channels.length} kênh</span></div>
+      <div class="card stat"><span class="n">${fmtNum(sum.posted)}</span><span class="muted small">video đã đăng</span></div>
+      <div class="card stat"><span class="n">${fmtNum(sum.views)}</span><span class="muted small">lượt xem đã ghi nhận</span></div>
+      <div class="card stat"><span class="n">${fmtNum(sum.c7)}</span><span class="muted small">lượt bấm về trang đích 7 ngày</span></div></div>
+    ${cards || `<div class="card"><p style="margin-top:0">Chưa có kênh vệ tinh nào.</p><p class="muted small" style="margin-bottom:0">${d.can_edit ? 'Bấm "Tạo kênh Cô Pham &amp; Chú Bây" để tạo sẵn kênh hoạt hình với 8 trụ nội dung, lịch tuần và 6 video V10–V15, hoặc "Thêm kênh" để tạo kênh khác.' : 'Chủ hệ thống hoặc Quản lý thêm kênh.'}</p></div>`}
+    <p class="muted small">Mỗi video gắn một liên kết rút gọn (dạng ${esc(location.origin)}/r/abc123). Hệ thống tự gắn UTM, đếm lượt bấm theo ngày (không tính trình xem trước link của Facebook, Zalo), nên biết kênh nào, video nào đưa người xem về trang dịch vụ. Lượt xem, bình luận, chia sẻ nhập từ trang thống kê của từng nền tảng.</p>`;
+  document.getElementById('satadd')?.addEventListener('click', () => openSatChannel(null, d));
+  document.getElementById('satseed')?.addEventListener('click', async (e) => {
+    e.target.disabled = true;
+    try { const r = await api('/api/satellite/seed', { method: 'POST', body: {} }); toast('Đã tạo kênh Cô Pham & Chú Bây'); go(`kenh-ve-tinh?id=${r.id}`); }
+    catch (err) { toast(err.message); e.target.disabled = false; }
+  });
+}
+
+function openSatChannel(c, d) {
+  const sch = c?.schedule || {};
+  modal(`<h2>${c ? 'Sửa kênh' : 'Thêm kênh vệ tinh'}</h2><form novalidate>
+    <label for="sc-n">Tên kênh</label><input id="sc-n" maxlength="120" value="${esc(c?.name || '')}">
+    <label for="sc-s">Trạng thái</label><select id="sc-s">${Object.entries(d.statuses).map(([k, l]) => `<option value="${k}" ${c?.status === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
+    <label for="sc-d">Mô tả kênh</label><textarea id="sc-d" rows="3" maxlength="2000">${esc(c?.description || '')}</textarea>
+    <label for="sc-p">Trụ nội dung (mỗi dòng một trụ, đánh số theo thứ tự)</label><textarea id="sc-p" rows="5">${esc((c?.pillars || []).join('\n'))}</textarea>
+    <label for="sc-l">Trang đích của liên kết (mặc định ${esc(d.default_landing)})</label><input id="sc-l" type="url" value="${esc(c?.landing_url || '')}" placeholder="https://…">
+    <details ${Object.keys(sch).length ? '' : ''}><summary class="small"><b>Lịch đăng theo tuần</b></summary>${[1, 2, 3, 4, 5, 6, 7].map((n) => `<label for="sc-w${n}">${SAT_DAYS[n]}</label><input id="sc-w${n}" maxlength="160" value="${esc(sch[n] || '')}">`).join('')}</details>
+    <label for="sc-note">Ghi chú</label><textarea id="sc-note" rows="2" maxlength="2000">${esc(c?.note || '')}</textarea>
+    <div id="scmsg"></div>
+    <div class="actions"><button type="button" class="btn ghost" data-close>Hủy</button><button type="button" class="btn" id="scgo">${c ? 'Lưu' : 'Thêm'}</button></div></form>`, (m, close) => {
+    m.querySelector('[data-close]').onclick = close;
+    m.querySelector('#scgo').onclick = async (e) => {
+      const schedule = {}; for (let n = 1; n <= 7; n++) schedule[n] = m.querySelector(`#sc-w${n}`).value;
+      const body = { name: m.querySelector('#sc-n').value, status: m.querySelector('#sc-s').value, description: m.querySelector('#sc-d').value, pillars: m.querySelector('#sc-p').value,
+        landing_url: m.querySelector('#sc-l').value, schedule, note: m.querySelector('#sc-note').value };
+      e.target.disabled = true;
+      try {
+        const r = await api(c ? `/api/satellite/channels/${c.id}` : '/api/satellite/channels', { method: c ? 'PATCH' : 'POST', body });
+        toast(c ? 'Đã lưu' : 'Đã thêm kênh'); close(); c ? viewSatChannel(c.id) : go(`kenh-ve-tinh?id=${r.id}`);
+      } catch (err) { m.querySelector('#scmsg').innerHTML = `<div class="alert err">${esc(err.message)}</div>`; e.target.disabled = false; }
+    };
+  });
+}
+
+async function viewSatChannel(id) {
+  layout('kenh-ve-tinh', 'Kênh vệ tinh', '', '<div class="muted">Đang tải…</div>');
+  const d = await api(`/api/satellite/channels/${encodeURIComponent(id)}`);
+  const c = d.channel; const P = d.platforms; const edit = d.can_edit;
+  document.querySelector('.top h1').textContent = c.name;
+  document.querySelector('.top .muted')?.remove();
+  document.querySelector('.top .row').innerHTML = `<a class="btn ghost" href="#/kenh-ve-tinh">← Các kênh</a>${edit ? '<button class="btn ghost" id="sedit">Sửa kênh</button>' : ''}${me.role === 'owner' ? '<button class="btn ghost danger" id="sdel">Xóa kênh</button>' : ''}`;
+  const v = document.getElementById('view');
+  const T = d.totals;
+  const pillarName = (n) => (n ? `Trụ ${n}${c.pillars[n - 1] ? ` · ${c.pillars[n - 1].split('(')[0].trim()}` : ''}` : '');
+  const itemsById = Object.fromEntries(d.items.map((i) => [i.id, i]));
+  const list = d.items.filter((i) => !satState.status || i.status === satState.status);
+  const itemHtml = (i) => {
+    const s = i.stats;
+    return `<div class="list-item satitem"><div class="grow">
+      <div><span class="badge ${SAT_IT_CLS[i.status]}">${esc(d.item_statuses[i.status])}</span> ${i.code ? `<b>${esc(i.code)}</b> · ` : ''}<b>${esc(i.title)}</b>${s.series ? ' <span class="badge warn">Vượt 1,5 lần trung bình: nên làm series</span>' : ''}</div>
+      <div class="muted small">${[i.plan_date ? `Dự kiến ${satDate(i.plan_date)}` : 'Chưa xếp ngày', pillarName(i.pillar), i.style].filter(Boolean).map(esc).join(' · ')}</div>
+      ${i.hook ? `<div class="small">Hook: ${esc(i.hook)}</div>` : ''}
+      ${i.posts.length ? `<div class="small satposts">${i.posts.map((p) => `<span>${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">${esc(P[p.platform] || p.platform)} ↗</a>` : esc(P[p.platform] || p.platform)}: ${fmtNum(p.views)} xem · ${fmtNum(p.comments)} bình luận · ${fmtNum(p.shares)} chia sẻ${p.follows ? ` · +${fmtNum(p.follows)} theo dõi` : ''} <button class="linkbtn" data-spost="${p.id}" data-item="${i.id}">sửa số liệu</button></span>`).join('')}</div>
+        <div class="muted small">Tổng ${fmtNum(s.views)} lượt xem${s.eng_per_1k !== null ? ` · ${s.eng_per_1k} bình luận + chia sẻ / 1.000 xem` : ''}</div>` : ''}
+      ${i.media_note ? `<div class="muted small">File: ${esc(i.media_note)}</div>` : ''}</div>
+      <div class="row"><button class="btn sm" data-spadd="${i.id}">${i.posts.length ? 'Thêm nền tảng' : 'Ghi nhận đã đăng'}</button><button class="btn ghost sm" data-slink="${i.id}">Tạo liên kết</button><button class="btn ghost sm" data-sitem="${i.id}">Sửa</button>${edit ? `<button class="btn ghost sm danger" data-sidel="${i.id}">Xóa</button>` : ''}</div></div>`;
+  };
+  const days = []; for (let k = 29; k >= 0; k--) days.push(new Date(Date.now() + 7 * 3600e3 - k * 86400e3).toISOString().slice(0, 10));
+  const max = Math.max(1, ...days.map((x) => d.daily[x] || 0));
+  const tabs = {
+    video: `<div class="card"><div class="row"><div class="grow"><label for="sfs" style="margin-top:0">Trạng thái</label><select id="sfs" style="max-width:240px"><option value="">Tất cả (${d.items.length})</option>${Object.entries(d.item_statuses).map(([k, l]) => `<option value="${k}" ${satState.status === k ? 'selected' : ''}>${esc(l)} (${T.counts[k] || 0})</option>`).join('')}</select></div><button class="btn" id="siadd">Thêm video</button></div>
+      ${list.length ? list.map(itemHtml).join('') : '<p class="muted" style="margin-bottom:0">Chưa có video nào.</p>'}</div>`,
+    link: `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Lượt bấm 30 ngày: ${fmtNum(T.clicks_30)}</h2><button class="btn" id="sladd">Tạo liên kết</button></div>
+        <div class="satbars" role="img" aria-label="Lượt bấm theo ngày trong 30 ngày">${days.map((x) => `<span title="${satDate(x)}: ${d.daily[x] || 0} lượt" style="height:${Math.round(((d.daily[x] || 0) / max) * 100)}%"></span>`).join('')}</div>
+        <div class="muted small">Từ ${satDate(days[0])} đến ${satDate(days[29])}. Trình xem trước link của Facebook, Zalo không được tính.</div></div>
+      <div class="card"><div class="tscroll"><table class="rep"><thead><tr><th>Liên kết</th><th>Video</th><th>Lượt bấm</th><th>Lần cuối</th><th></th></tr></thead><tbody>
+      ${d.links.map((l) => `<tr><td><b>${esc(l.label || l.code)}</b>${l.platform ? ` <span class="badge off">${esc(P[l.platform])}</span>` : ''}<div class="small"><code>${esc(l.short_url)}</code></div><div class="muted small ellipsis" style="max-width:320px">→ ${esc(l.target_url)}</div></td>
+        <td class="small">${l.item_id && itemsById[l.item_id] ? esc(itemsById[l.item_id].code || itemsById[l.item_id].title) : '–'}</td><td>${fmtNum(l.clicks)}</td><td class="small">${fmtTime(l.last_click_at)}</td>
+        <td><div class="row"><button class="btn ghost sm" data-scopy="${esc(l.short_url)}">Sao chép</button>${edit ? `<button class="btn ghost sm danger" data-sldel="${l.id}">Xóa</button>` : ''}</div></td></tr>`).join('') || '<tr><td colspan="5" class="muted">Chưa có liên kết. Tạo liên kết rồi dán vào mô tả video, bình luận ghim hoặc trang tiểu sử của kênh.</td></tr>'}
+      </tbody></table></div></div>`,
+    acc: `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Tài khoản trên các nền tảng</h2>${edit ? '<button class="btn" id="saadd">Thêm tài khoản</button>' : ''}</div>
+      ${d.accounts.map((a) => `<div class="list-item"><div class="grow"><div><b>${esc(P[a.platform])}</b>${a.name || a.page_name ? `: ${esc(a.name || a.page_name)}` : ''}${a.page_id ? ' <span class="badge">Fanpage đã kết nối</span>' : ''}</div>
+        ${a.url ? `<div class="small"><a href="${esc(a.url)}" target="_blank" rel="noopener noreferrer">${esc(a.url)}</a></div>` : ''}
+        <div class="muted small">${a.page_followers !== null && a.page_followers !== undefined ? `${fmtNum(a.page_followers)} người theo dõi (tự lấy từ Fanpage, ${fmtTime(a.page_stats_at)})` : a.followers !== null ? `${fmtNum(a.followers)} người theo dõi (cập nhật ${fmtTime(a.followers_at)})` : 'Chưa nhập số người theo dõi'}</div></div>
+        <div class="row"><button class="btn ghost sm" data-saedit="${a.id}">${edit ? 'Sửa' : 'Cập nhật người theo dõi'}</button>${edit ? `<button class="btn ghost sm danger" data-sadel="${a.id}">Xóa</button>` : ''}</div></div>`).join('') || '<p class="muted" style="margin-bottom:0">Chưa có tài khoản. Thêm Fanpage, kênh YouTube, TikTok… của kênh này.</p>'}</div>`,
+    plan: `<div class="card"><h2>Điểm theo trụ nội dung</h2><div class="tscroll"><table class="rep"><thead><tr><th>Trụ</th><th>Video đã đăng</th><th>Lượt xem TB</th><th>Bình luận + chia sẻ / 1.000 xem</th><th>Theo dõi mới</th></tr></thead><tbody>
+        ${c.pillars.map((name, k) => { const r = d.pillars.find((x) => x.pillar === k + 1); return `<tr><td>${k + 1} · ${esc(name)}</td><td>${r ? r.videos : 0}</td><td>${r ? fmtNum(r.avg_views) : '–'}</td><td>${r?.eng_per_1k ?? '–'}</td><td>${r ? fmtNum(r.follows) : '–'}</td></tr>`; }).join('') || '<tr><td colspan="5" class="muted">Chưa khai báo trụ nội dung (Sửa kênh).</td></tr>'}
+      </tbody></table></div><p class="muted small" style="margin-bottom:0">Chỉ tính video có từ 200 lượt xem. Video vượt 1,5 lần trung bình kênh (bình luận + chia sẻ trên 1.000 lượt xem) được gắn nhãn "nên làm series".</p></div>
+      <div class="card"><h2>Lịch đăng theo tuần</h2>${[1, 2, 3, 4, 5, 6, 7].map((n) => `<div class="list-item"><b style="min-width:90px">${SAT_DAYS[n]}</b><span class="grow">${esc(c.schedule[n] || '–')}</span></div>`).join('')}</div>
+      ${c.description || c.note ? `<div class="card">${c.description ? `<h2>Mô tả</h2><p>${esc(c.description)}</p>` : ''}${c.note ? `<h2>Ghi chú</h2><p class="small" style="white-space:pre-line">${esc(c.note)}</p>` : ''}<div class="muted small">Trang đích: ${esc(c.landing_url || d.default_landing)}</div></div>` : ''}`,
+  };
+  v.innerHTML = `<div class="row small" style="margin-bottom:12px"><span class="badge ${SAT_ST_CLS[c.status]}">${esc(d.statuses[c.status])}</span>${d.accounts.map((a) => satAcc(a, P)).join('')}</div>
+    <div class="satstat">
+      <div class="card stat"><span class="n">${fmtNum(T.posted)}/${fmtNum(T.videos)}</span><span class="muted small">video đã đăng</span></div>
+      <div class="card stat"><span class="n">${fmtNum(T.views)}</span><span class="muted small">lượt xem · +${fmtNum(T.follows)} theo dõi</span></div>
+      <div class="card stat"><span class="n">${T.eng_avg_per_1k ?? '–'}</span><span class="muted small">bình luận + chia sẻ / 1.000 xem</span></div>
+      <div class="card stat"><span class="n">${fmtNum(T.clicks_7)}</span><span class="muted small">lượt bấm 7 ngày · ${fmtNum(T.clicks_all)} tổng</span></div></div>
+    <div class="seg tabs" role="tablist">${[['video', 'Video, lịch đăng'], ['link', 'Liên kết, lượt bấm'], ['acc', 'Tài khoản'], ['plan', 'Trụ nội dung, lịch tuần']].map(([k, l]) => `<button role="tab" data-stab="${k}" class="${satState.tab === k ? 'on' : ''}" aria-selected="${satState.tab === k}">${l}</button>`).join('')}</div>
+    ${tabs[satState.tab] || tabs.video}`;
+  const reload = () => viewSatChannel(c.id);
+  v.querySelectorAll('[data-stab]').forEach((b) => (b.onclick = () => { satState.tab = b.dataset.stab; reload(); }));
+  v.querySelector('#sfs')?.addEventListener('change', (e) => { satState.status = e.target.value; reload(); });
+  document.getElementById('sedit')?.addEventListener('click', () => openSatChannel(c, d));
+  document.getElementById('sdel')?.addEventListener('click', async () => {
+    if (!(await confirmBox('Xóa kênh?', `Xóa "${c.name}" cùng toàn bộ video, số liệu và liên kết. Liên kết đã dán ở nơi khác sẽ không còn dẫn về trang đích. Không khôi phục được. Muốn tạm ngừng thì bấm Sửa kênh và chọn "Tạm dừng".`, 'Xóa', true))) return;
+    try { await api(`/api/satellite/channels/${c.id}`, { method: 'DELETE' }); toast('Đã xóa kênh'); go('kenh-ve-tinh'); } catch (e) { toast(e.message); }
+  });
+  v.querySelector('#siadd')?.addEventListener('click', () => openSatItem(null, d, reload));
+  v.querySelectorAll('[data-sitem]').forEach((b) => (b.onclick = () => openSatItem(itemsById[b.dataset.sitem], d, reload)));
+  v.querySelectorAll('[data-sidel]').forEach((b) => (b.onclick = async () => {
+    const i = itemsById[b.dataset.sidel];
+    if (!(await confirmBox('Xóa video?', `Xóa "${i.title}" cùng số liệu đã nhập. Liên kết của video vẫn giữ. Không khôi phục được.`, 'Xóa', true))) return;
+    try { await api(`/api/satellite/items/${i.id}`, { method: 'DELETE' }); toast('Đã xóa'); reload(); } catch (e) { toast(e.message); }
+  }));
+  v.querySelectorAll('[data-spadd]').forEach((b) => (b.onclick = () => openSatPost(itemsById[b.dataset.spadd], null, d, reload)));
+  v.querySelectorAll('[data-spost]').forEach((b) => (b.onclick = () => { const i = itemsById[b.dataset.item]; openSatPost(i, i.posts.find((p) => String(p.id) === b.dataset.spost), d, reload); }));
+  v.querySelectorAll('[data-slink]').forEach((b) => (b.onclick = () => openSatLink(itemsById[b.dataset.slink], d, () => { satState.tab = 'link'; reload(); })));
+  v.querySelector('#sladd')?.addEventListener('click', () => openSatLink(null, d, reload));
+  v.querySelectorAll('[data-scopy]').forEach((b) => (b.onclick = () => satCopy(b.dataset.scopy)));
+  v.querySelectorAll('[data-sldel]').forEach((b) => (b.onclick = async () => {
+    if (!(await confirmBox('Xóa liên kết?', 'Liên kết đã dán ở mô tả video, bình luận sẽ không còn dẫn về trang đích, số lượt bấm bị xóa. Không khôi phục được.', 'Xóa', true))) return;
+    try { await api(`/api/satellite/links/${b.dataset.sldel}`, { method: 'DELETE' }); toast('Đã xóa'); reload(); } catch (e) { toast(e.message); }
+  }));
+  v.querySelector('#saadd')?.addEventListener('click', () => openSatAccount(null, d, reload));
+  v.querySelectorAll('[data-saedit]').forEach((b) => (b.onclick = () => openSatAccount(d.accounts.find((a) => String(a.id) === b.dataset.saedit), d, reload)));
+  v.querySelectorAll('[data-sadel]').forEach((b) => (b.onclick = async () => {
+    if (!(await confirmBox('Xóa tài khoản?', 'Tài khoản bị bỏ khỏi kênh; số liệu video đã nhập vẫn giữ.', 'Xóa', true))) return;
+    try { await api(`/api/satellite/accounts/${b.dataset.sadel}`, { method: 'DELETE' }); toast('Đã xóa'); reload(); } catch (e) { toast(e.message); }
+  }));
+}
+
+function openSatItem(i, d, done) {
+  const c = d.channel;
+  modal(`<h2>${i ? 'Sửa video' : 'Thêm video'}</h2><form novalidate>
+    <div class="sat2"><div><label for="si-c">Mã</label><input id="si-c" maxlength="20" value="${esc(i?.code || '')}" placeholder="V16"></div><div><label for="si-d">Ngày dự kiến đăng</label><input id="si-d" type="date" value="${esc(i?.plan_date || '')}"></div></div>
+    <label for="si-t">Tên video</label><input id="si-t" maxlength="200" value="${esc(i?.title || '')}">
+    <div class="sat2"><div><label for="si-p">Trụ nội dung</label><select id="si-p"><option value="">Không gắn</option>${c.pillars.map((p, k) => `<option value="${k + 1}" ${i?.pillar === k + 1 ? 'selected' : ''}>${k + 1} · ${esc(p.split('(')[0].trim())}</option>`).join('')}</select></div>
+      <div><label for="si-s">Trạng thái</label><select id="si-s">${Object.entries(d.item_statuses).map(([k, l]) => `<option value="${k}" ${(i?.status || 'y_tuong') === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div></div>
+    <label for="si-st">Dạng video</label><input id="si-st" maxlength="120" value="${esc(i?.style || '')}" placeholder="Hoạt hình phẳng, game 8-bit, lo-fi…">
+    <label for="si-h">Hook 3 giây đầu</label><input id="si-h" maxlength="300" value="${esc(i?.hook || '')}">
+    <label for="si-sc">Kịch bản, ghi chú nội dung</label><textarea id="si-sc" rows="5" maxlength="20000">${esc(i?.script || '')}</textarea>
+    <label for="si-m">Nơi để file (thư mục, Kho ảnh, Drive)</label><input id="si-m" maxlength="1000" value="${esc(i?.media_note || '')}">
+    <div class="muted small">Không nêu số hộ, diện tích, số vùng trồng của FarmBase trong video. Liên hệ dùng hotline 0944 374 068.</div>
+    <div id="simsg"></div>
+    <div class="actions"><button type="button" class="btn ghost" data-close>Hủy</button><button type="button" class="btn" id="sigo">${i ? 'Lưu' : 'Thêm'}</button></div></form>`, (m, close) => {
+    m.querySelector('[data-close]').onclick = close;
+    m.querySelector('#sigo').onclick = async (e) => {
+      const body = { code: m.querySelector('#si-c').value, plan_date: m.querySelector('#si-d').value, title: m.querySelector('#si-t').value, pillar: m.querySelector('#si-p').value, status: m.querySelector('#si-s').value,
+        style: m.querySelector('#si-st').value, hook: m.querySelector('#si-h').value, script: m.querySelector('#si-sc').value, media_note: m.querySelector('#si-m').value };
+      e.target.disabled = true;
+      try { await api(i ? `/api/satellite/items/${i.id}` : `/api/satellite/channels/${c.id}/items`, { method: i ? 'PATCH' : 'POST', body }); toast(i ? 'Đã lưu' : 'Đã thêm video'); close(); done(); }
+      catch (err) { m.querySelector('#simsg').innerHTML = `<div class="alert err">${esc(err.message)}</div>`; e.target.disabled = false; }
+    };
+  });
+}
+
+function openSatPost(i, p, d, done) {
+  const P = d.platforms;
+  const day = p?.posted_at ? new Date((p.posted_at + 7 * 3600) * 1000).toISOString().slice(0, 10) : new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10);
+  const num = (k, l) => `<div><label for="sp-${k}">${l}</label><input id="sp-${k}" inputmode="numeric" value="${p ? esc(p[k]) : ''}" placeholder="0"></div>`;
+  modal(`<h2>${p ? 'Cập nhật số liệu' : 'Ghi nhận video đã đăng'}</h2><p class="muted small" style="margin-top:0">${esc(i.code ? `${i.code} · ` : '')}${esc(i.title)}</p><form novalidate>
+    <div class="sat2"><div><label for="sp-a">Tài khoản</label><select id="sp-a">${d.accounts.map((a) => `<option value="${a.id}" ${p?.account_id === a.id ? 'selected' : ''}>${esc(P[a.platform])}${a.name || a.page_name ? `: ${esc(a.name || a.page_name)}` : ''}</option>`).join('')}<option value="" ${p && !p.account_id ? 'selected' : ''}>Nền tảng khác…</option></select></div>
+      <div><label for="sp-pl">Nền tảng</label><select id="sp-pl">${Object.entries(P).map(([k, l]) => `<option value="${k}" ${p?.platform === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div></div>
+    <div class="sat2"><div><label for="sp-d">Ngày đăng</label><input id="sp-d" type="date" value="${day}"></div><div><label for="sp-u">Link bài đăng</label><input id="sp-u" type="url" value="${esc(p?.url || '')}" placeholder="https://…"></div></div>
+    <div class="sat3">${num('views', 'Lượt xem')}${num('likes', 'Lượt thích')}${num('comments', 'Bình luận')}${num('shares', 'Chia sẻ')}${num('saves', 'Lưu')}${num('follows', 'Theo dõi mới')}</div>
+    <div class="muted small">Số liệu lấy ở trang thống kê của nền tảng (Meta Business Suite, YouTube Studio, TikTok Studio). Nên cập nhật sau 1, 7 và 30 ngày.</div>
+    <div id="spmsg"></div>
+    <div class="actions">${p && d.can_edit ? '<button type="button" class="btn ghost danger" id="spdel">Xóa</button>' : ''}<button type="button" class="btn ghost" data-close>Hủy</button><button type="button" class="btn" id="spgo">Lưu</button></div></form>`, (m, close) => {
+    const acc = m.querySelector('#sp-a'); const pl = m.querySelector('#sp-pl');
+    const sync = () => { pl.closest('div').hidden = !!acc.value; };
+    acc.onchange = sync; sync();
+    m.querySelector('[data-close]').onclick = close;
+    m.querySelector('#spgo').onclick = async (e) => {
+      const body = { account_id: acc.value || null, platform: pl.value, posted_date: m.querySelector('#sp-d').value, url: m.querySelector('#sp-u').value };
+      for (const k of ['views', 'likes', 'comments', 'shares', 'saves', 'follows']) body[k] = m.querySelector(`#sp-${k}`).value;
+      e.target.disabled = true;
+      try { await api(p ? `/api/satellite/posts/${p.id}` : `/api/satellite/items/${i.id}/posts`, { method: p ? 'PATCH' : 'POST', body }); toast('Đã lưu số liệu'); close(); done(); }
+      catch (err) { m.querySelector('#spmsg').innerHTML = `<div class="alert err">${esc(err.message)}</div>`; e.target.disabled = false; }
+    };
+    m.querySelector('#spdel')?.addEventListener('click', async () => {
+      try { await api(`/api/satellite/posts/${p.id}`, { method: 'DELETE' }); toast('Đã xóa'); close(); done(); } catch (err) { m.querySelector('#spmsg').innerHTML = `<div class="alert err">${esc(err.message)}</div>`; }
+    });
+  });
+}
+
+function openSatLink(i, d, done) {
+  const P = d.platforms; const c = d.channel;
+  modal(`<h2>Tạo liên kết đếm lượt bấm</h2><form novalidate>
+    <label for="sl-i">Video</label><select id="sl-i"><option value="">Cả kênh (trang tiểu sử, bình luận ghim)</option>${d.items.map((x) => `<option value="${x.id}" ${i?.id === x.id ? 'selected' : ''}>${esc(x.code ? `${x.code} · ` : '')}${esc(x.title)}</option>`).join('')}</select>
+    <label for="sl-p">Đặt ở nền tảng</label><select id="sl-p"><option value="">Nhiều nền tảng</option>${Object.entries(P).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join('')}</select>
+    <label for="sl-l">Tên gợi nhớ</label><input id="sl-l" maxlength="120" value="${esc(i ? `${i.code || i.title}` : '')}" placeholder="Ví dụ: V10 mô tả YouTube">
+    <label for="sl-t">Trang đích</label><input id="sl-t" type="url" value="${esc(c.landing_url || d.default_landing)}">
+    <div class="muted small">Hệ thống tự thêm utm_source=ve-tinh, utm_medium=&lt;nền tảng&gt;, utm_campaign=${esc(c.slug)} để Google Analytics hoặc trang đích nhận biết nguồn.</div>
+    <div id="slmsg"></div>
+    <div class="actions"><button type="button" class="btn ghost" data-close>Hủy</button><button type="button" class="btn" id="slgo">Tạo</button></div></form>`, (m, close) => {
+    m.querySelector('[data-close]').onclick = close;
+    m.querySelector('#slgo').onclick = async (e) => {
+      e.target.disabled = true;
+      try {
+        const r = await api(`/api/satellite/channels/${c.id}/links`, { method: 'POST', body: { item_id: m.querySelector('#sl-i').value || null, platform: m.querySelector('#sl-p').value, label: m.querySelector('#sl-l').value, target_url: m.querySelector('#sl-t').value } });
+        m.innerHTML = `<h2>Đã tạo liên kết</h2><div class="secret">${esc(r.link.short_url)}</div><p class="muted small">Dán vào mô tả video, bình luận ghim hoặc trang tiểu sử. Mỗi lượt bấm được đếm theo ngày.</p>
+          <div class="actions"><button class="btn ghost" data-copy>Sao chép</button><button class="btn" data-ok>Xong</button></div>`;
+        m.querySelector('[data-copy]').onclick = () => satCopy(r.link.short_url);
+        m.querySelector('[data-ok]').onclick = () => { close(); done(); };
+      } catch (err) { m.querySelector('#slmsg').innerHTML = `<div class="alert err">${esc(err.message)}</div>`; e.target.disabled = false; }
+    };
+  });
+}
+
+function openSatAccount(a, d, done) {
+  const P = d.platforms; const edit = d.can_edit;
+  modal(`<h2>${a ? (edit ? 'Sửa tài khoản' : 'Cập nhật người theo dõi') : 'Thêm tài khoản'}</h2><form novalidate>
+    ${edit ? `<label for="sa-p">Nền tảng</label><select id="sa-p">${Object.entries(P).map(([k, l]) => `<option value="${k}" ${a?.platform === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
+    <label for="sa-n">Tên tài khoản</label><input id="sa-n" maxlength="120" value="${esc(a?.name || '')}" placeholder="Ví dụ: Cô Pham Chú Bây">
+    <label for="sa-u">Link</label><input id="sa-u" type="url" value="${esc(a?.url || '')}" placeholder="https://…">
+    <div id="sa-pgw"><label for="sa-pg">Fanpage đã kết nối trong hệ thống (tự lấy số người theo dõi)</label><select id="sa-pg"><option value="">Không gắn</option>${d.pages.map((p) => `<option value="${esc(p.id)}" ${a?.page_id === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>` : `<p class="muted small">${esc(P[a.platform])}${a.name ? `: ${esc(a.name)}` : ''}</p>`}
+    <label for="sa-f">Số người theo dõi</label><input id="sa-f" inputmode="numeric" value="${a?.followers ?? ''}">
+    <div id="samsg"></div>
+    <div class="actions"><button type="button" class="btn ghost" data-close>Hủy</button><button type="button" class="btn" id="sago">Lưu</button></div></form>`, (m, close) => {
+    const pf = m.querySelector('#sa-p');
+    const sync = () => { const w = m.querySelector('#sa-pgw'); if (w) w.hidden = pf.value !== 'facebook'; };
+    pf?.addEventListener('change', sync); sync();
+    m.querySelector('[data-close]').onclick = close;
+    m.querySelector('#sago').onclick = async (e) => {
+      const body = edit ? { platform: pf.value, name: m.querySelector('#sa-n').value, url: m.querySelector('#sa-u').value, page_id: m.querySelector('#sa-pg').value, followers: m.querySelector('#sa-f').value } : { followers: m.querySelector('#sa-f').value };
+      e.target.disabled = true;
+      try { await api(a ? `/api/satellite/accounts/${a.id}` : `/api/satellite/channels/${d.channel.id}/accounts`, { method: a ? 'PATCH' : 'POST', body }); toast('Đã lưu'); close(); done(); }
+      catch (err) { m.querySelector('#samsg').innerHTML = `<div class="alert err">${esc(err.message)}</div>`; e.target.disabled = false; }
+    };
+  });
+}
+
+// Lịch video của mọi kênh vệ tinh: 5 tuần (1 tuần trước, 4 tuần tới) và video chưa xếp ngày.
+const satCal = { from: '' };
+async function viewSatCalendar() {
+  layout('lich-ve-tinh', 'Lịch video vệ tinh', 'Video dự kiến và đã đăng của mọi kênh vệ tinh', '<div class="muted">Đang tải…</div>');
+  const d = await api(`/api/satellite/items?days=35${satCal.from ? `&from=${satCal.from}` : ''}`);
+  const v = document.getElementById('view');
+  const shift = (n) => new Date(Date.parse(`${d.from}T00:00:00Z`) + n * 86400e3).toISOString().slice(0, 10);
+  document.querySelector('.top .row').innerHTML = '<button class="btn ghost" id="scprev">← 5 tuần trước</button><button class="btn ghost" id="scnow">Hôm nay</button><button class="btn ghost" id="scnext">5 tuần sau →</button>';
+  const byDay = {}; const none = [];
+  for (const i of d.items) (i.plan_date ? (byDay[i.plan_date] ||= []) : none).push(i);
+  const row = (i) => `<a class="satcal-i" href="#/kenh-ve-tinh?id=${i.channel_id}"><span class="badge ${SAT_IT_CLS[i.status]}">${esc(d.item_statuses[i.status])}</span> <b>${esc(i.code ? `${i.code} · ` : '')}${esc(i.title)}</b> <span class="muted small">${esc(i.channel_name)}${i.views ? ` · ${fmtNum(i.views)} xem` : ''}</span></a>`;
+  const days = Object.keys(byDay).sort();
+  v.innerHTML = `<div class="card">${days.length ? days.map((x) => { const wd = new Date(`${x}T00:00:00Z`).getUTCDay(); return `<div class="satcal-d ${x === d.today ? 'today' : ''}"><div class="satcal-h">${SAT_DAYS[wd || 7]} ${satDate(x)}${x === d.today ? ' · Hôm nay' : ''}</div>${byDay[x].map(row).join('')}</div>`; }).join('') : `<p class="muted" style="margin:0">Không có video nào từ ${satDate(d.from)} đến ${satDate(d.to)}.</p>`}</div>
+    ${none.length ? `<h2 class="sec">Chưa xếp ngày (${none.length})</h2><div class="card">${none.map(row).join('')}</div>` : ''}`;
+  document.getElementById('scprev').onclick = () => { satCal.from = shift(-35); viewSatCalendar(); };
+  document.getElementById('scnext').onclick = () => { satCal.from = shift(35); viewSatCalendar(); };
+  document.getElementById('scnow').onclick = () => { satCal.from = ''; viewSatCalendar(); };
 }
 
 // ---------- Hộp thư ----------
@@ -2197,7 +2474,7 @@ const ACTIONS = {
   user_created: 'Tạo tài khoản', user_updated: 'Sửa tài khoản', user_unlocked: 'Mở khóa tài khoản',
   post_created: 'Soạn bài nháp', post_updated: 'Sửa bài', post_time_changed: 'Đổi giờ đăng', post_submitted: 'Gửi duyệt bài', post_rejected: 'Từ chối bài',
   post_published: 'Đăng bài lên Fanpage', post_scheduled: 'Hẹn giờ đăng bài', post_publish_failed: 'Đăng bài lỗi',
-  post_cancelled: 'Hủy lịch đăng', post_rescheduled: 'Sửa bài hẹn giờ', page_style_updated: 'Thiết lập footer Fanpage', source_added: 'Thêm nguồn nội dung', competitor_added: 'Thêm đối thủ', competitor_updated: 'Sửa đối thủ', competitor_removed: 'Xóa đối thủ', competitor_item_added: 'Lưu quảng cáo, bài đối thủ', competitor_item_removed: 'Xóa mục đối thủ', competitors_fetched: 'Cập nhật dữ liệu đối thủ', competitor_report: 'AI tổng hợp đối thủ', video_keywords_updated: 'Sửa từ khóa video tham khảo', videos_fetched: 'Lấy video tham khảo', videos_searched: 'Tìm video YouTube', video_added: 'Lưu video tham khảo', source_removed: 'Bỏ nguồn nội dung', post_deleted: 'Xóa bài nháp',
+  post_cancelled: 'Hủy lịch đăng', post_rescheduled: 'Sửa bài hẹn giờ', page_style_updated: 'Thiết lập footer Fanpage', source_added: 'Thêm nguồn nội dung', competitor_added: 'Thêm đối thủ', sat_channel_added: 'Thêm kênh vệ tinh', sat_channel_updated: 'Sửa kênh vệ tinh', sat_channel_removed: 'Xóa kênh vệ tinh', sat_account_added: 'Thêm tài khoản kênh vệ tinh', sat_account_updated: 'Sửa tài khoản kênh vệ tinh', sat_account_removed: 'Xóa tài khoản kênh vệ tinh', sat_item_added: 'Thêm video kênh vệ tinh', sat_item_updated: 'Sửa video kênh vệ tinh', sat_item_removed: 'Xóa video kênh vệ tinh', sat_post_added: 'Ghi nhận video vệ tinh đã đăng', sat_post_updated: 'Cập nhật số liệu video vệ tinh', sat_post_removed: 'Xóa số liệu video vệ tinh', sat_link_added: 'Tạo liên kết đếm lượt bấm', sat_link_removed: 'Xóa liên kết đếm lượt bấm', competitor_updated: 'Sửa đối thủ', competitor_removed: 'Xóa đối thủ', competitor_item_added: 'Lưu quảng cáo, bài đối thủ', competitor_item_removed: 'Xóa mục đối thủ', competitors_fetched: 'Cập nhật dữ liệu đối thủ', competitor_report: 'AI tổng hợp đối thủ', video_keywords_updated: 'Sửa từ khóa video tham khảo', videos_fetched: 'Lấy video tham khảo', videos_searched: 'Tìm video YouTube', video_added: 'Lưu video tham khảo', source_removed: 'Bỏ nguồn nội dung', post_deleted: 'Xóa bài nháp',
   media_uploaded: 'Tải ảnh/video lên', media_updated: 'Sửa thông tin ảnh/video', media_deleted: 'Xóa ảnh/video khỏi kho', ai_models_updated: 'Đổi model Claude', prompt_accepted: 'Thêm prompt bổ sung', prompt_dismissed: 'Bỏ qua prompt đề xuất', rules_updated: 'Sửa quy định đăng bài', ai_written: 'AI viết bài', ai_media_prompt: 'AI tạo prompt hình ảnh, video', media_to_prompt: 'Ảnh, video thành prompt', prompt_extra_added: 'Lưu prompt bổ sung', api_key_created: 'Tạo mã API', api_key_revoked: 'Thu hồi mã API', api_post_created: 'API tạo bài chờ duyệt', api_knowledge_added: 'API thêm tài liệu kiến thức',
   inbox_replied: 'Trả lời khách', autoreply_updated: 'Sửa tự trả lời bình luận',
   topics_seeded: 'Nạp bộ chủ đề mẫu', topics_replaced: 'Thay bộ chủ đề mẫu', topic_created: 'Thêm chủ đề', topic_updated: 'Sửa chủ đề', topic_deleted: 'Xóa chủ đề', page_brief_updated: 'Sửa hồ sơ Fanpage',
@@ -3447,6 +3724,8 @@ async function render() {
       case 'bao-cao': return await viewReport();
       case 'video-tham-khao': return me.role !== 'agent' ? await viewVideos() : go('tong-quan');
       case 'doi-thu': return me.role !== 'agent' ? await viewCompetitors() : go('tong-quan');
+      case 'kenh-ve-tinh': return me.role === 'agent' ? go('tong-quan') : q.get('id') ? await viewSatChannel(q.get('id')) : await viewSatellite();
+      case 'lich-ve-tinh': return me.role !== 'agent' ? await viewSatCalendar() : go('tong-quan');
       case 'nguon-noi-dung': return await viewSources();
       case 'chu-de': return me.role !== 'agent' ? await viewTopics(q) : go('tong-quan');
       case 'tro-ly': return me.role !== 'agent' ? await viewAssistant() : go('tong-quan');
