@@ -1,5 +1,5 @@
 // FarmBase Social: Worker phục vụ API /api/* ; giao diện PWA nằm trong public/ (Cloudflare Assets).
-import { HttpError, json } from './lib/http.js';
+import { HttpError, json, ctxOf } from './lib/http.js';
 import { currentUser } from './lib/auth.js';
 import * as auth from './routes/auth.js';
 import * as users from './routes/users.js';
@@ -23,6 +23,7 @@ import * as cowork from './routes/cowork.js';
 import * as dreq from './routes/design-requests.js';
 import * as openapi from './routes/openapi.js';
 import * as sat from './routes/satellite.js';
+import * as webhooks from './routes/webhooks.js';
 
 // [method, mẫu đường dẫn, hàm, tùy chọn]
 // machine: Cowork (Claude Desktop) gọi bằng mã kết nối Bearer, không cookie nên không cần kiểm tra cùng nguồn; mã kết nối chỉ mở được các API này ·
@@ -122,11 +123,25 @@ const ROUTES = [
   ['GET', '/api/v1/topics', openapi.v1Topics, { api: 'read' }],
   ['GET', '/api/v1/knowledge', openapi.v1Knowledge, { api: 'read' }],
   ['POST', '/api/v1/knowledge', openapi.v1AddKnowledge, { api: 'write' }],
+  // Hộp thư qua API: cần mã bật quyền tin nhắn (kiểm tra trong openapi.js); trả lời là gửi thật cho khách.
+  ['GET', '/api/v1/conversations', openapi.v1Conversations, { api: 'read' }],
+  ['GET', '/api/v1/conversations/:id', openapi.v1Conversation, { api: 'read' }],
+  ['POST', '/api/v1/conversations/:id/reply', openapi.v1Reply, { api: 'read' }],
   ['POST', '/api/mcp', openapi.mcp, { api: 'read' }],
   ['GET', '/api/mcp', openapi.mcpGet, { public: true }],
   ['GET', '/api/api-keys', openapi.listApiKeys],
   ['POST', '/api/api-keys', openapi.createApiKey],
   ['POST', '/api/api-keys/:id/revoke', openapi.revokeApiKey],
+  ['PATCH', '/api/api-keys/:id', openapi.updateApiKey],
+  // Webhook đi cho bên thứ ba (Chủ hệ thống): báo ngay khi Fanpage có tin nhắn, bình luận mới.
+  ['GET', '/api/webhooks', webhooks.listWebhooks],
+  ['POST', '/api/webhooks', webhooks.createWebhook],
+  ['PATCH', '/api/webhooks/:id', webhooks.updateWebhook],
+  ['DELETE', '/api/webhooks/:id', webhooks.deleteWebhook],
+  ['POST', '/api/webhooks/:id/rotate', webhooks.rotateWebhook],
+  ['POST', '/api/webhooks/:id/test', webhooks.testWebhook],
+  ['GET', '/api/webhooks/:id/deliveries', webhooks.listDeliveries],
+  ['POST', '/api/webhooks/deliveries/:id/retry', webhooks.retryDelivery],
   ['GET', '/api/cowork/requests', dreq.coworkRequests, { machine: true }],
   ['GET', '/api/cowork/requests/:id', dreq.coworkRequest, { machine: true }],
   ['GET', '/api/cowork/requests/:id/zip/:type', dreq.coworkZip, { machine: true }],
@@ -256,7 +271,8 @@ async function handleApi(request, env) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
+    if (ctx) ctxOf.set(request, ctx);
     const url = new URL(request.url);
     // Liên kết rút gọn của kênh vệ tinh: /r/<mã> chuyển tới trang đích kèm UTM và đếm lượt bấm.
     const short = url.pathname.match(/^\/r\/([^/]+)\/?$/);
@@ -288,6 +304,7 @@ export default {
     const h = d.getUTCHours();
     const m = d.getUTCMinutes();
     const run = (name, p) => ctx.waitUntil(p.catch((e) => console.error(name, e?.message)));
+    run('webhooks', webhooks.retryDue(env)); // gửi lại webhook lỗi đã tới hạn, dọn nhật ký cũ
     if (h === 0 && m < 10) return run('assistant', assistant.runDaily(env));
     if (h === 22 && m >= 10 && m < 30) return run('videos', videos.runVideos(env));
     if ((h === 22 && m >= 40) || (h === 23 && m >= 10)) return run('competitors', competitors.runCompetitors(env, { staleHours: 20 }));

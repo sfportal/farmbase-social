@@ -57,3 +57,12 @@ export function checkPasswordStrength(pw) {
   if (!/[A-Za-z]/.test(pw) || !/[0-9]/.test(pw)) return 'Mật khẩu cần có cả chữ và số';
   return null;
 }
+
+// Ngữ cảnh chạy của từng yêu cầu (ctx.waitUntil): việc chạy nền sau khi đã trả lời, ví dụ gửi webhook cho bên thứ ba.
+export const ctxOf = new WeakMap();
+export async function later(request, promise) {
+  const ctx = request && ctxOf.get(request);
+  const p = Promise.resolve(promise).catch((e) => console.error('later', e?.message));
+  if (ctx) ctx.waitUntil(p);
+  else await p;
+}

@@ -16,8 +16,16 @@ const fakePost = (pageId, i) => ({
 });
 const graphWrites = [];
 let fbSeq = 0;
+const hookHits = []; // webhook đi: máy chủ bên thứ ba giả nhận ở /hook-ok, /hook-fail (trả lỗi 500)
 const fakeGraph = createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x');
+  if (u.pathname.startsWith('/hook-')) {
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    hookHits.push({ path: u.pathname, headers: req.headers, raw, body: JSON.parse(raw) });
+    res.statusCode = u.pathname === '/hook-fail' ? 500 : 200;
+    return res.end(u.pathname === '/hook-fail' ? 'loi' : '{"ok":true}');
+  }
   graphHits.push(u.pathname + '?' + u.searchParams.toString());
   res.setHeader('content-type', 'application/json');
   if (req.method !== 'GET') {
@@ -175,7 +183,7 @@ function sql(command) {
 
 // Làm sạch D1 cục bộ và thêm 2 Fanpage giả để thử phân quyền.
 // Chạy lại nhiều lần được: xóa cả dữ liệu do lần chạy trước tạo (giữ 11 đối thủ, mẫu quảng cáo có sẵn trong migration).
-sql("PRAGMA defer_foreign_keys = ON; DELETE FROM social_sat_clicks; DELETE FROM social_sat_links; DELETE FROM social_sat_posts; DELETE FROM social_sat_items; DELETE FROM social_sat_accounts; DELETE FROM social_sat_channels; DELETE FROM social_design_request_files; DELETE FROM social_design_requests; DELETE FROM social_media; DELETE FROM social_videos; DELETE FROM social_competitor_items WHERE source != 'manual' OR created_by IS NOT NULL OR competitor_id IN (SELECT id FROM social_competitors WHERE created_by IS NOT NULL); DELETE FROM social_competitors WHERE created_by IS NOT NULL; UPDATE social_competitors SET last_fetch_at = NULL, last_error = NULL, feed_url = NULL, feed_type = NULL; DELETE FROM social_design_files; DELETE FROM social_design_jobs; DELETE FROM social_api_keys; DELETE FROM social_topic_suggestions; DELETE FROM social_plans; DELETE FROM social_knowledge; UPDATE social_content SET topic_id = NULL; DELETE FROM social_topics; DELETE FROM social_sources; DELETE FROM social_messages; DELETE FROM social_conversations; DELETE FROM social_settings; DELETE FROM social_content; DELETE FROM social_sessions; DELETE FROM social_user_pages; DELETE FROM social_oauth_states; DELETE FROM social_audit_log; DELETE FROM social_pages; DELETE FROM social_users;");
+sql("PRAGMA defer_foreign_keys = ON; DELETE FROM social_webhook_deliveries; DELETE FROM social_webhooks; DELETE FROM social_sat_clicks; DELETE FROM social_sat_links; DELETE FROM social_sat_posts; DELETE FROM social_sat_items; DELETE FROM social_sat_accounts; DELETE FROM social_sat_channels; DELETE FROM social_design_request_files; DELETE FROM social_design_requests; DELETE FROM social_media; DELETE FROM social_videos; DELETE FROM social_competitor_items WHERE source != 'manual' OR created_by IS NOT NULL OR competitor_id IN (SELECT id FROM social_competitors WHERE created_by IS NOT NULL); DELETE FROM social_competitors WHERE created_by IS NOT NULL; UPDATE social_competitors SET last_fetch_at = NULL, last_error = NULL, feed_url = NULL, feed_type = NULL; DELETE FROM social_design_files; DELETE FROM social_design_jobs; DELETE FROM social_api_keys; DELETE FROM social_topic_suggestions; DELETE FROM social_plans; DELETE FROM social_knowledge; UPDATE social_content SET topic_id = NULL; DELETE FROM social_topics; DELETE FROM social_sources; DELETE FROM social_messages; DELETE FROM social_conversations; DELETE FROM social_settings; DELETE FROM social_content; DELETE FROM social_sessions; DELETE FROM social_user_pages; DELETE FROM social_oauth_states; DELETE FROM social_audit_log; DELETE FROM social_pages; DELETE FROM social_users;");
 const KEY = 'khoa-thu-nghiem-chi-dung-tren-may';
 const encA = await encryptSecret('ma-trang-111', KEY);
 const encB = await encryptSecret('ma-trang-222', KEY);
@@ -1305,6 +1313,131 @@ step('lịch đăng: gửi duyệt, từ chối, duyệt đăng ảnh, chọn Tr
   assert.equal((await owner.req(`/api/api-keys/${wid}/revoke`, { method: 'POST' })).status, 200);
   assert.equal((await ax(wk, '/api/v1/pages')).status, 401, 'mã đã thu hồi');
   step('API mở và MCP: mã chỉ đọc, mã ghi, giới hạn Fanpage, bài qua API chờ duyệt, tải clip, Reels hẹn giờ, sửa, gửi duyệt, tạo hàng loạt, MCP, thu hồi mã, đúng quyền');
+}
+
+// 10f3b. Webhook đi cho bên thứ ba: báo tin nhắn, bình luận mới có chữ ký; mã API quyền tin nhắn đọc và trả lời khách
+{
+  const { createHmac } = await import('node:crypto');
+  const APP_SECRET = 'bi-mat-app-chi-dung-khi-thu';
+  const fbHook = (body) => { const raw = JSON.stringify(body); return fetch(`${BASE}/api/fb/webhook`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-signature-256': 'sha256=' + createHmac('sha256', APP_SECRET).update(raw).digest('hex') }, body: raw }); };
+  const ax = (key, path, body, method) => fetch(`${BASE}${path}`, { method: method || (body ? 'POST' : 'GET'), headers: { ...(key ? { authorization: `Bearer ${key}` } : {}), ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined }).then(async (x) => ({ status: x.status, data: await x.json() }));
+  const wait = async (fn, ms = 8000) => { const end = Date.now() + ms; while (Date.now() < end) { if (fn()) return true; await new Promise((ok) => setTimeout(ok, 150)); } return false; };
+  const mgr = new Client();
+  await mgr.req('/api/auth/login', { method: 'POST', body: { email: 'quanly-ai@example.test', password: 'QuanLy-AI-2026' } });
+  assert.equal((await mgr.req('/api/webhooks')).status, 403, 'chỉ Chủ hệ thống quản lý webhook');
+  assert.equal((await owner.req('/api/webhooks', { method: 'POST', body: { name: 'Sai', url: 'http://vi-du.vn/hook' } })).data.code, 'bad_url', 'chỉ nhận https');
+  assert.equal((await owner.req('/api/webhooks', { method: 'POST', body: { name: 'Sai', url: 'https://10.0.0.1/hook' } })).data.code, 'bad_url', 'không nhận địa chỉ IP');
+  assert.equal((await owner.req('/api/webhooks', { method: 'POST', body: { name: '', url: 'https://vi-du.vn/hook' } })).data.code, 'no_name');
+  let r = await owner.req('/api/webhooks', { method: 'POST', body: { name: 'Chatbot CSKH', url: 'http://localhost:8791/hook-ok', events: ['message.received', 'comment.received', 'message.sent'], page_ids: ['111'] } });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  const secret = r.data.secret, okId = r.data.webhook.id;
+  assert.match(secret, /^whsec_/);
+  r = await owner.req('/api/webhooks', { method: 'POST', body: { name: 'Máy chủ lỗi', url: 'http://localhost:8791/hook-fail', page_ids: ['111'] } });
+  const failId = r.data.webhook.id;
+  assert.deepEqual(r.data.webhook.events, ['message.received'], 'mặc định chỉ báo tin nhắn mới');
+  r = await owner.req('/api/webhooks', { method: 'POST', body: { name: 'Trang B', url: 'http://localhost:8791/hook-b', page_ids: ['222'] } });
+  const bId = r.data.webhook.id;
+  r = await owner.req('/api/webhooks');
+  assert.equal(r.data.items.length, 3);
+  assert.ok(!JSON.stringify(r.data).includes(secret), 'không trả lại khóa ký');
+
+  // Gửi thử
+  hookHits.length = 0;
+  r = await owner.req(`/api/webhooks/${okId}/test`, { method: 'POST' });
+  assert.equal(r.data.delivery.status, 'ok', JSON.stringify(r.data));
+  assert.equal(hookHits[0].body.type, 'ping');
+  r = await owner.req(`/api/webhooks/${failId}/test`, { method: 'POST' });
+  assert.equal(r.data.delivery.status, 'gave_up'); assert.equal(r.data.delivery.response_code, 500);
+
+  // Khách nhắn tin Trang 111: webhook nhận ngay, đúng chữ ký; webhook Trang 222 không nhận
+  hookHits.length = 0;
+  const t0 = Date.now();
+  r = await fbHook({ object: 'page', entry: [{ id: '111', messaging: [{ sender: { id: '950' }, recipient: { id: '111' }, timestamp: t0, message: { mid: 'mid.wh1', text: 'Shop ơi tư vấn giúp em', attachments: [{ type: 'image', payload: { url: 'https://cdn.example/anh.jpg' } }] } }] }] });
+  assert.equal(r.status, 200);
+  assert.ok(await wait(() => hookHits.filter((h) => h.path === '/hook-ok').length >= 1), 'bên thứ ba nhận được tin nhắn');
+  const hit = hookHits.find((h) => h.path === '/hook-ok');
+  assert.equal(hit.headers['x-farmbase-event'], 'message.received');
+  const [ts, v1] = hit.headers['x-farmbase-signature'].split(',').map((x) => x.split('=')[1]);
+  assert.equal(createHmac('sha256', secret).update(ts + '.' + hit.raw).digest('hex'), v1, 'chữ ký HMAC đúng');
+  const ev = hit.body;
+  assert.equal(ev.type, 'message.received'); assert.equal(ev.page_id, '111');
+  assert.equal(ev.data.page.name, 'Fanpage Thử A');
+  assert.equal(ev.data.message.text, 'Shop ơi tư vấn giúp em');
+  assert.deepEqual(ev.data.message.attachments, [{ type: 'image', url: 'https://cdn.example/anh.jpg' }]);
+  assert.equal(ev.data.conversation.customer_id, '950'); assert.equal(ev.data.conversation.can_message, true);
+  assert.equal(ev.data.reply.url, `${BASE}/api/v1/conversations/${ev.data.conversation.id}/reply`);
+  const convId = ev.data.conversation.id;
+  assert.ok(await wait(() => hookHits.filter((h) => h.path === '/hook-fail').length >= 2), 'lỗi thì thử lại ngay một lần');
+  assert.ok(!hookHits.some((h) => h.path === '/hook-b'), 'webhook giới hạn Trang 222 không nhận tin Trang 111');
+  await fbHook({ object: 'page', entry: [{ id: '111', messaging: [{ sender: { id: '950' }, recipient: { id: '111' }, timestamp: t0, message: { mid: 'mid.wh1', text: 'Shop ơi tư vấn giúp em' } }] }] });
+  await new Promise((ok) => setTimeout(ok, 500));
+  assert.equal(hookHits.filter((h) => h.path === '/hook-ok').length, 1, 'Facebook gửi lại thì không báo trùng');
+  r = await owner.req(`/api/webhooks/${failId}/deliveries`);
+  const fd = r.data.deliveries.find((x) => x.event === 'message.received');
+  assert.equal(fd.status, 'failed'); assert.equal(fd.attempts, 2); assert.ok(fd.next_retry_at > Math.floor(t0 / 1000));
+  r = await owner.req(`/api/webhooks/deliveries/${fd.id}/retry`, { method: 'POST' });
+  assert.equal(r.data.delivery.attempts, 3);
+  // Bình luận mới
+  hookHits.length = 0;
+  await fbHook({ object: 'page', entry: [{ id: '111', changes: [{ field: 'feed', value: { item: 'comment', verb: 'add', comment_id: '111_1_wh1', post_id: '111_1', from: { id: '951', name: 'Anh Tư' }, message: 'Giá sao em?', created_time: Math.floor(t0 / 1000) } }] }] });
+  assert.ok(await wait(() => hookHits.some((h) => h.path === '/hook-ok' && h.body.type === 'comment.received')));
+  const ce = hookHits.find((h) => h.body.type === 'comment.received').body;
+  assert.equal(ce.data.message.comment_id, '111_1_wh1'); assert.deepEqual(ce.data.reply.modes, ['public', 'private']);
+  assert.ok(!hookHits.some((h) => h.path === '/hook-fail' && h.body.type === 'comment.received'), 'webhook không chọn sự kiện bình luận thì không nhận');
+
+  // Mã API: chưa bật quyền tin nhắn thì không đọc, không trả lời
+  r = await owner.req('/api/api-keys', { method: 'POST', body: { name: 'Chatbot không quyền', scope: 'api_write', page_ids: ['111'] } });
+  const nk = r.data.key;
+  assert.equal((await ax(nk, '/api/v1/conversations')).status, 403);
+  assert.equal((await ax(nk, `/api/v1/conversations/${convId}/reply`, { text: 'x' })).data.code, 'no_inbox');
+  r = await ax(nk, '/api/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' });
+  assert.ok(!r.data.result.tools.some((t) => t.name === 'reply_conversation'));
+  assert.equal((await owner.req('/api/api-keys/999999', { method: 'PATCH', body: { inbox: true } })).status, 404);
+  r = await owner.req('/api/api-keys', { method: 'POST', body: { name: 'Chatbot CSKH', scope: 'api_read', page_ids: ['111'], inbox: true } });
+  assert.equal(r.data.inbox, true);
+  const ik = r.data.key, ikId = r.data.id;
+  r = await ax(ik, '/api/v1/conversations?kind=message');
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.ok(r.data.conversations.some((c) => c.id === convId) && r.data.conversations.every((c) => c.page_id === '111'));
+  r = await ax(ik, `/api/v1/conversations/${convId}`);
+  assert.equal(r.data.messages.at(-1).text, 'Shop ơi tư vấn giúp em [Ảnh]');
+  const lastId = r.data.messages.at(-1).id;
+  // Trả lời qua API: gửi tới Facebook, báo lại webhook message.sent
+  hookHits.length = 0; graphWrites.length = 0;
+  r = await ax(ik, `/api/v1/conversations/${convId}/reply`, { text: 'Dạ FarmBase xin gửi báo giá ạ' });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.sent[0].text, 'Dạ FarmBase xin gửi báo giá ạ');
+  assert.equal(graphWrites[0].path, '/v27.0/111/messages');
+  assert.deepEqual(JSON.parse(graphWrites[0].params.recipient), { id: '950' });
+  assert.ok(await wait(() => hookHits.some((h) => h.path === '/hook-ok' && h.body.type === 'message.sent')));
+  assert.equal(hookHits.find((h) => h.body.type === 'message.sent').body.data.message.source, 'api');
+  r = await ax(ik, `/api/v1/conversations/${convId}?after_id=${lastId}`);
+  assert.deepEqual(r.data.messages.map((m) => m.direction), ['out']);
+  // MCP
+  r = await ax(ik, '/api/mcp', { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'reply_conversation', arguments: { id: convId, text: 'Anh cần thêm gì cứ nhắn em ạ' } } });
+  assert.ok(!r.data.result.isError, JSON.stringify(r.data));
+  // Quá 24 giờ, Trang ngoài phạm vi mã
+  sql(`UPDATE social_conversations SET last_in_at = ${Math.floor(t0 / 1000) - 90000} WHERE id = ${convId}`);
+  assert.equal((await ax(ik, `/api/v1/conversations/${convId}/reply`, { text: 'Còn đó không ạ' })).data.code, 'window_closed');
+  // Tắt quyền tin nhắn
+  assert.equal((await owner.req(`/api/api-keys/${ikId}`, { method: 'PATCH', body: { inbox: false } })).status, 200);
+  assert.equal((await ax(ik, '/api/v1/conversations')).status, 403);
+
+  // Tạm dừng, xóa webhook
+  r = await owner.req(`/api/webhooks/${okId}`, { method: 'PATCH', body: { active: false } });
+  assert.equal(r.data.webhook.active, false);
+  hookHits.length = 0;
+  await fbHook({ object: 'page', entry: [{ id: '111', messaging: [{ sender: { id: '950' }, recipient: { id: '111' }, timestamp: Date.now(), message: { mid: 'mid.wh2', text: 'Alo' } }] }] });
+  await new Promise((ok) => setTimeout(ok, 600));
+  assert.ok(!hookHits.some((h) => h.path === '/hook-ok'), 'webhook tạm dừng không nhận');
+  r = await owner.req(`/api/webhooks/${okId}/rotate`, { method: 'POST' });
+  assert.ok(r.data.secret.startsWith('whsec_') && r.data.secret !== secret);
+  for (const id of [failId, bId]) assert.equal((await owner.req(`/api/webhooks/${id}`, { method: 'DELETE' })).status, 200);
+  r = await owner.req('/api/webhooks');
+  assert.deepEqual(r.data.items.map((w) => w.id), [okId]);
+  r = await owner.req('/api/audit?summary=0');
+  assert.ok(['webhook_created', 'webhook_tested', 'webhook_deleted', 'api_key_updated'].every((a) => r.data.entries.some((e) => e.action === a)));
+  step('webhook đi: chữ ký HMAC, lọc Trang và sự kiện, gửi thử, gửi lại khi lỗi, không báo trùng, tạm dừng; API đọc và trả lời tin nhắn khi mã bật quyền tin nhắn');
 }
 
 // 10f4. Liên kết đã có bài ở Fanpage nào; gợi ý giờ đăng còn trống 5 ngày tới
