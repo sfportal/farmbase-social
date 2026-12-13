@@ -78,7 +78,7 @@ const fakeGraph = createServer(async (req, res) => {
   }
   // Giờ đăng thật của bài (hành trình bài đăng): hỏi gộp ?ids= hoặc từng bài; id có "gone" là bài đã bị xóa trên Facebook.
   const FB_T = '2026-11-25T01:02:03+0000';
-  if (/^\/v[\d.]+\/?$/.test(u.pathname) && u.searchParams.get('ids')) {
+  if (/^\/v[\d.]+\/?$/.test(u.pathname) && u.searchParams.get('ids') && !(u.searchParams.get('fields') || '').includes('insights')) {
     const ids = u.searchParams.get('ids').split(',');
     if (ids.some((x) => x.includes('gone'))) { res.statusCode = 404; return res.end('{"error":{"message":"Some of the aliases you requested do not exist","code":803}}'); }
     return res.end(JSON.stringify(Object.fromEntries(ids.map((x) => [x, { id: x, created_time: FB_T }]))));
@@ -97,6 +97,20 @@ const fakeGraph = createServer(async (req, res) => {
   // Số lượt thích, theo dõi của Trang; lượt xem từng bài (chỉ số mới post_media_view).
   const pinfo = u.pathname.match(/^\/v[\d.]+\/(\d+)$/);
   if (pinfo && (u.searchParams.get('fields') || '').includes('fan_count') && !(u.searchParams.get('fields') || '').includes('name')) return res.end(JSON.stringify({ id: pinfo[1], fan_count: 130, followers_count: 160 }));
+  // Lượt xem theo nhóm bài (?ids=a,b&fields=insights.metric(post_media_view)).
+  if (/^\/v[\d.]+\/$/.test(u.pathname) && u.searchParams.get('ids')) {
+    if (!(u.searchParams.get('fields') || '').includes('post_media_view')) { res.statusCode = 400; return res.end('{"error":{"message":"(#100) invalid metric","code":100}}'); }
+    const out = {};
+    for (const id of u.searchParams.get('ids').split(',')) out[id] = { id, insights: { data: [{ name: 'post_media_view', period: 'lifetime', values: [{ value: 100 * Number(id.split('_')[1]) }] }] } };
+    return res.end(JSON.stringify(out));
+  }
+  // Reels của Trang: 1 Reels mới (không có trong /posts) và 1 Reels trùng bài 111_1; số lượt phát của Reels.
+  const rl = u.pathname.match(/^\/v[\d.]+\/(\d+)\/video_reels$/);
+  if (rl) return res.end(JSON.stringify({ data: [
+    { id: '9901', created_time: new Date(Date.now() - 3 * 3600e3).toISOString(), description: 'Reels thử', permalink_url: '/reel/9901/', picture: `${BASE}/icons/icon.svg`, likes: { summary: { total_count: 7 } }, comments: { summary: { total_count: 2 } } },
+    { id: '1', created_time: fakePost(rl[1], 1).created_time, description: 'trùng', likes: { summary: { total_count: 99 } }, comments: { summary: { total_count: 0 } } },
+  ] }));
+  if (/^\/v[\d.]+\/9901\/video_insights$/.test(u.pathname)) return res.end(JSON.stringify({ data: [{ name: 'blue_reels_play_count', period: 'lifetime', values: [{ value: 500 }] }] }));
   const pvw = u.pathname.match(/^\/v[\d.]+\/(\d+)_(\d+)\/insights$/);
   if (pvw) {
     if (u.searchParams.get('metric') !== 'post_media_view') { res.statusCode = 400; return res.end('{"error":{"message":"(#100) invalid metric","code":100}}'); }
@@ -657,9 +671,20 @@ step('lịch đăng: gửi duyệt, từ chối, duyệt đăng ảnh, chọn Tr
   assert.deepEqual(r.data.stats, { fan_count: 130, followers_count: 160 });
   assert.ok(r.data.today.today.messages_in >= 2, 'hôm nay có tin nhắn'); assert.equal(r.data.today.yesterday.messages_in, 0);
   assert.equal(r.data.heat.length, 7); assert.equal(r.data.heat[0].length, 24);
-  assert.equal(r.data.heat.flat().reduce((a, b) => a + b, 0), r.data.inbox.messages_in + r.data.inbox.comments_in, 'khung giờ đếm đủ tin của khách');
+  const hsum = (g) => g.flat().reduce((a, b) => a + b, 0);
+  assert.equal(hsum(r.data.heat_inbox), r.data.inbox.messages_in + r.data.inbox.comments_in, 'khung giờ đếm đủ tin của khách');
   assert.equal(r.data.views_metric, 'post_media_view');
-  assert.ok(r.data.recent_posts.length >= 1 && r.data.recent_posts[0].views > 0, 'lượt xem từng bài');
+  // Bài 111_1..5 (100 đến 500 lượt xem) và Reels 9901 (500 lượt phát); Reels trùng bài 111_1 không tính lại.
+  assert.equal(r.data.posts.posts, 6, 'gộp Reels, bỏ Reels trùng bài');
+  assert.equal(r.data.posts.views, 2000, 'lượt xem mọi bài trong kỳ, gồm Reels');
+  assert.equal(hsum(r.data.heat_views), 2000, 'khung giờ tính lượt xem');
+  assert.ok(hsum(r.data.heat_reacts) >= r.data.posts.reactions + r.data.posts.shares, 'khung giờ tính lượt thích, chia sẻ');
+  assert.equal(hsum(r.data.heat), hsum(r.data.heat_inbox) + hsum(r.data.heat_views) + hsum(r.data.heat_reacts));
+  const reel = r.data.recent_posts.find((p) => p.id === '9901');
+  assert.ok(reel && reel.kind === 'reel' && reel.views === 500 && reel.reactions === 7 && reel.engagement === 509, 'Reels có lượt phát, thích, bình luận');
+  assert.equal(r.data.recent_posts[0].id, '9901', 'xếp mới nhất trước');
+  assert.ok(r.data.recent_posts.every((p) => p.views > 0), 'lượt xem từng bài');
+  assert.equal(r.data.daily.reduce((s, x) => s + x.post_views, 0), 2000);
   r = await owner.req('/api/report?page_id=111&days=90');
   assert.equal(r.status, 200); assert.equal(r.data.metrics.page_post_engagements.prev, null);
   r = await owner.req('/api/report?page_id=111&days=12');
@@ -1447,6 +1472,7 @@ step('lịch đăng: gửi duyệt, từ chối, duyệt đăng ảnh, chọn Tr
   // Tương tác bài đã đăng 7, 15, 30 ngày (Facebook giả)
   assert.deepEqual(r.data.engagement.windows.map((w) => w.days), [7, 15, 30], JSON.stringify(r.data.engagement));
   assert.ok(r.data.engagement.windows[2].posts >= 1, 'đọc được bài 30 ngày');
+  assert.ok(r.data.engagement.windows[2].views > 0 && r.data.engagement.items.some((p) => p.views > 0), 'tương tác 30 ngày có lượt xem');
   assert.ok(r.data.engagement.top.length >= 1);
   // Phân loại từng bài: gắn chủ đề, đoán theo từ khóa, chia sẻ tin báo, khác (đăng thẳng trên Facebook hay soạn trên hệ thống), đổi ảnh (không tính)
   const eg = r.data.engagement;

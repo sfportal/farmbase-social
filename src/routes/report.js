@@ -2,7 +2,7 @@
 // bài đăng và tương tác (từ bài viết), lượt xem, tương tác, người theo dõi mới (Page Insights, cần quyền read_insights).
 // Chỉ đọc. Quyền: Fanpage được giao.
 import { decryptSecret } from '../lib/crypto.js';
-import { HttpError, json } from '../lib/http.js';
+import { HttpError, json, chunks } from '../lib/http.js';
 import { allowedPageIds } from '../lib/auth.js';
 import { graph } from './facebook.js';
 
@@ -23,8 +23,11 @@ export const INSIGHT_METRICS = {
 const dayKey = (ts) => new Date((ts + TZ) * 1000).toISOString().slice(0, 10);
 
 function emptyDay(date) {
-  return { date, messages_in: 0, comments_in: 0, new_chats: 0, new_commenters: 0, replies: 0, auto_replies: 0, posts: 0, reactions: 0, post_comments: 0, shares: 0, insights: {} };
+  return { date, messages_in: 0, comments_in: 0, new_chats: 0, new_commenters: 0, replies: 0, auto_replies: 0, posts: 0, reactions: 0, post_comments: 0, shares: 0, post_views: 0, insights: {} };
 }
+const grid = () => Array.from({ length: 7 }, () => Array(24).fill(0));
+// Ô của lưới khung giờ: thứ (0 = thứ Hai) và giờ, giờ Việt Nam.
+const cell = (ts) => { const d = new Date((ts + TZ) * 1000); return [(d.getUTCDay() + 6) % 7, d.getUTCHours()]; };
 
 // Thời gian phản hồi: từ tin đầu tiên của khách (chưa được trả lời) tới tin trả lời đầu tiên của Trang trong cùng cuộc trò chuyện.
 function responseTimes(rows) {
@@ -92,8 +95,9 @@ async function insight(env, pageId, token, metric, since, until) {
 }
 
 // Lượt xem từng bài: thử post_media_view (chỉ số mới), không được thì post_impressions_unique; dò trên bài đầu rồi dùng cho cả nhóm.
-async function postViews(env, token, posts) {
-  if (!posts.length) return { metric: null, views: {} };
+// Các bài còn lại đọc theo nhóm 50 bài mỗi lượt gọi (?ids=), nhóm lỗi thì đọc từng bài (tối đa 20) để không vượt 50 yêu cầu con.
+export async function postViews(env, token, ids) {
+  if (!ids.length) return { metric: null, views: {} };
   const one = async (id, metric) => {
     const d = await graph(env, `${id}/insights`, { access_token: token, metric });
     const v = d.data?.[0]?.values?.[0]?.value;
@@ -101,12 +105,39 @@ async function postViews(env, token, posts) {
   };
   let metric = null; const views = {};
   for (const m of ['post_media_view', 'post_impressions_unique']) {
-    try { const v = await one(posts[0].id, m); if (v !== null) { metric = m; views[posts[0].id] = v; break; } } catch { /* thử chỉ số sau */ }
+    try { const v = await one(ids[0], m); if (v !== null) { metric = m; views[ids[0]] = v; break; } } catch { /* thử chỉ số sau */ }
   }
   if (!metric) return { metric: null, views };
-  const rest = await Promise.allSettled(posts.slice(1).map((p) => one(p.id, metric)));
-  rest.forEach((r, i) => { if (r.status === 'fulfilled' && r.value !== null) views[posts[i + 1].id] = r.value; });
+  for (const part of chunks(ids.slice(1), 50)) {
+    try {
+      const d = await graph(env, '', { access_token: token, ids: part.join(','), fields: `insights.metric(${metric})` });
+      for (const id of part) { const v = d[id]?.insights?.data?.[0]?.values?.[0]?.value; if (typeof v === 'number') views[id] = v; }
+    } catch {
+      const rest = await Promise.allSettled(part.slice(0, 20).map((id) => one(id, metric)));
+      rest.forEach((r, i) => { if (r.status === 'fulfilled' && r.value !== null) views[part[i]] = r.value; });
+    }
+  }
   return { metric, views };
+}
+
+// Reels của Trang: Facebook có thể không trả Reels trong danh sách bài viết (/posts), nên đọc thêm /video_reels và bỏ cái đã có trong /posts.
+// Lượt xem Reels: số lượt phát (blue_reels_play_count). Lỗi (chưa có quyền, Trang chưa có Reels) thì bỏ qua, không chặn báo cáo.
+const REEL_FIELDS = 'id,created_time,description,permalink_url,picture,likes.summary(true).limit(0),comments.summary(true).limit(0)';
+async function reelsSince(env, pageId, token, since, posts) {
+  const d = await graph(env, `${pageId}/video_reels`, { access_token: token, fields: REEL_FIELDS, limit: '50' });
+  const seen = new Set(posts.map((p) => String(p.id).split('_').pop()));
+  const same = (r) => posts.some((p) => Math.abs(Date.parse(p.created_time) - Date.parse(r.created_time)) <= 300e3 && (p.message || '').trim().slice(0, 40) === (r.description || '').trim().slice(0, 40));
+  const reels = (d.data || []).filter((r) => r.created_time && Date.parse(r.created_time) / 1000 >= since && !seen.has(String(r.id)) && !same(r));
+  const plays = await Promise.allSettled(reels.slice(0, 15).map((r) => graph(env, `${r.id}/video_insights`, { access_token: token, metric: 'blue_reels_play_count' })));
+  return reels.map((r, i) => {
+    const v = plays[i]?.status === 'fulfilled' ? plays[i].value.data?.[0]?.values?.[0]?.value : null;
+    return {
+      id: r.id, created_time: r.created_time, message: r.description || '', full_picture: r.picture || null,
+      permalink_url: r.permalink_url ? new URL(r.permalink_url, 'https://www.facebook.com').href : null, status_type: 'reel',
+      reactions: { summary: { total_count: r.likes?.summary?.total_count ?? 0 } }, comments: { summary: { total_count: r.comments?.summary?.total_count ?? 0 } },
+      reel_views: typeof v === 'number' ? v : null,
+    };
+  });
 }
 
 function countInbox(msgs, convs, from, to) {
@@ -158,12 +189,14 @@ export async function pageReport(request, env, user) {
     yesterday: countInbox(all.msgs, all.convs, todayStart - DAY, todayStart),
     hour: new Date((nowTs + TZ) * 1000).getUTCHours(),
   };
-  // Khung giờ khách tương tác: tin nhắn và bình luận của khách theo thứ (0 = thứ Hai) và giờ, giờ Việt Nam.
-  const heat = Array.from({ length: 7 }, () => Array(24).fill(0));
+  // Khung giờ khách tương tác theo thứ và giờ (giờ Việt Nam), 3 lớp:
+  // heat_inbox: tin nhắn, bình luận của khách, đúng giờ khách gửi (hộp thư);
+  // heat_views: lượt xem bài, Reels, video; heat_reacts: thích (cảm xúc), chia sẻ, bình luận bài: tính vào giờ đăng bài,
+  // vì Facebook không cho biết giờ của từng lượt xem, lượt thích. heat = tổng 3 lớp.
+  const heatInbox = grid(); const heatViews = grid(); const heatReacts = grid();
   for (const m of cur.msgs) {
     if (m.direction !== 'in') continue;
-    const d = new Date((m.created_at + TZ) * 1000);
-    heat[(d.getUTCDay() + 6) % 7][d.getUTCHours()]++;
+    const [r, h] = cell(m.created_at); heatInbox[r][h]++;
   }
   const first = await env.DB.prepare(
     'SELECT MIN(m.created_at) AS t FROM social_messages m JOIN social_conversations c ON c.id = m.conversation_id WHERE c.page_id = ?'
@@ -181,7 +214,10 @@ export async function pageReport(request, env, user) {
     const span = days <= 30 ? prevFrom : from; // Facebook cho tối đa khoảng 90 ngày mỗi lần
     const [info, posts, ...ins] = await Promise.allSettled([
       graph(env, pageId, { access_token: token, fields: 'fan_count,followers_count' }),
-      postsSince(env, pageId, token, from),
+      postsSince(env, pageId, token, from).then(async (list) => {
+        const reels = await reelsSince(env, pageId, token, from, list).catch(() => []);
+        return [...list, ...reels].sort((a, b) => Date.parse(b.created_time) - Date.parse(a.created_time));
+      }),
       ...Object.keys(INSIGHT_METRICS).map((m) => insight(env, pageId, token, m, span, to)),
     ]);
     if (info.status === 'fulfilled') {
@@ -189,22 +225,32 @@ export async function pageReport(request, env, user) {
       await env.DB.prepare('UPDATE social_pages SET fan_count = ?, followers_count = ?, stats_at = ? WHERE id = ?').bind(stats.fan_count, stats.followers_count, nowTs, pageId).run();
     }
     if (posts.status === 'fulfilled') {
-      // Hiệu quả từng bài gần đây (tối đa 8 bài mới nhất trong kỳ).
-      const top = posts.value.slice(0, 8);
-      const pv = await postViews(env, token, top);
+      // Lượt xem của mọi bài trong kỳ (bài viết, video, Reels); Reels đọc riêng có sẵn số lượt phát.
+      const pv = await postViews(env, token, posts.value.filter((p) => p.status_type !== 'reel').map((p) => p.id));
       viewsMetric = pv.metric;
-      recent = top.map((p) => {
+      const viewsOf = (p) => (p.status_type === 'reel' ? p.reel_views : pv.views[p.id]) ?? null;
+      const shaped = posts.value.map((p) => {
         const r = p.reactions?.summary?.total_count ?? 0; const c = p.comments?.summary?.total_count ?? 0; const sh = p.shares?.count ?? 0;
-        const text = p.message || '';
-        return { id: p.id, created_time: Math.floor(Date.parse(p.created_time) / 1000), message: text.length > 140 ? `${text.slice(0, 140)}…` : text,
-          picture: p.full_picture || null, permalink_url: p.permalink_url || null, reactions: r, comments: c, shares: sh, engagement: r + c + sh, views: pv.views[p.id] ?? null };
+        const views = viewsOf(p);
+        return { p, ts: Math.floor(Date.parse(p.created_time) / 1000), r, c, sh, views };
       });
-      postTotals = { posts: 0, reactions: 0, post_comments: 0, shares: 0 };
-      for (const p of posts.value) {
-        const d = byDate.get(dayKey(Math.floor(Date.parse(p.created_time) / 1000))); if (!d) continue;
-        const r = p.reactions?.summary?.total_count ?? 0; const c = p.comments?.summary?.total_count ?? 0; const s = p.shares?.count ?? 0;
-        d.posts++; d.reactions += r; d.post_comments += c; d.shares += s;
-        postTotals.posts++; postTotals.reactions += r; postTotals.post_comments += c; postTotals.shares += s;
+      // Hiệu quả từng bài gần đây (tối đa 8 bài mới nhất trong kỳ). Tương tác = thích + bình luận + chia sẻ + lượt xem.
+      recent = shaped.slice(0, 8).map(({ p, ts, r, c, sh, views }) => {
+        const text = p.message || '';
+        return { id: p.id, created_time: ts, message: text.length > 140 ? `${text.slice(0, 140)}…` : text, kind: p.status_type === 'reel' ? 'reel' : /video/.test(p.status_type || '') ? 'video' : 'post',
+          picture: p.full_picture || null, permalink_url: p.permalink_url || null, reactions: r, comments: c, shares: sh, engagement: r + c + sh + (views || 0), views };
+      });
+      // Bình luận bài đã có trong hộp thư (đúng giờ khách gửi) khi hộp thư ghi nhận từ trước lúc đăng bài; nếu không thì tính vào giờ đăng bài.
+      const inboxFrom = first?.t || null;
+      postTotals = { posts: 0, reactions: 0, post_comments: 0, shares: 0, views: 0, with_views: 0 };
+      for (const { ts, r, c, sh, views } of shaped) {
+        const [row, h] = cell(ts);
+        heatViews[row][h] += views || 0;
+        heatReacts[row][h] += r + sh + (inboxFrom && inboxFrom <= ts ? 0 : c);
+        const d = byDate.get(dayKey(ts)); if (!d) continue;
+        d.posts++; d.reactions += r; d.post_comments += c; d.shares += sh; d.post_views += views || 0;
+        postTotals.posts++; postTotals.reactions += r; postTotals.post_comments += c; postTotals.shares += sh; postTotals.views += views || 0;
+        if (views !== null) postTotals.with_views++;
       }
     } else errors.push({ source: 'posts', message: posts.reason?.message || 'Lỗi' });
     const fromKey = dayKey(from);
@@ -234,7 +280,10 @@ export async function pageReport(request, env, user) {
     posts: postTotals,
     stats,
     today,
-    heat,
+    heat: heatInbox.map((row, r) => row.map((v, h) => v + heatViews[r][h] + heatReacts[r][h])),
+    heat_inbox: heatInbox,
+    heat_views: heatViews,
+    heat_reacts: heatReacts,
     recent_posts: recent,
     views_metric: viewsMetric,
     metrics,
