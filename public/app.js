@@ -2502,7 +2502,7 @@ const ACTIONS = {
   post_created: 'Soạn bài nháp', post_updated: 'Sửa bài', post_time_changed: 'Đổi giờ đăng', post_submitted: 'Gửi duyệt bài', post_rejected: 'Từ chối bài',
   post_published: 'Đăng bài lên Fanpage', post_scheduled: 'Hẹn giờ đăng bài', post_publish_failed: 'Đăng bài lỗi',
   post_cancelled: 'Hủy lịch đăng', post_rescheduled: 'Sửa bài hẹn giờ', page_style_updated: 'Thiết lập footer Fanpage', source_added: 'Thêm nguồn nội dung', competitor_added: 'Thêm đối thủ', sat_channel_added: 'Thêm kênh vệ tinh', sat_channel_updated: 'Sửa kênh vệ tinh', sat_channel_removed: 'Xóa kênh vệ tinh', sat_account_added: 'Thêm tài khoản kênh vệ tinh', sat_account_updated: 'Sửa tài khoản kênh vệ tinh', sat_account_removed: 'Xóa tài khoản kênh vệ tinh', sat_item_added: 'Thêm video kênh vệ tinh', sat_item_updated: 'Sửa video kênh vệ tinh', sat_item_removed: 'Xóa video kênh vệ tinh', sat_post_added: 'Ghi nhận video vệ tinh đã đăng', sat_post_updated: 'Cập nhật số liệu video vệ tinh', sat_post_removed: 'Xóa số liệu video vệ tinh', sat_link_added: 'Tạo liên kết đếm lượt bấm', sat_link_removed: 'Xóa liên kết đếm lượt bấm', competitor_updated: 'Sửa đối thủ', competitor_removed: 'Xóa đối thủ', competitor_item_added: 'Lưu quảng cáo, bài đối thủ', competitor_item_removed: 'Xóa mục đối thủ', competitors_fetched: 'Cập nhật dữ liệu đối thủ', competitor_report: 'AI tổng hợp đối thủ', video_keywords_updated: 'Sửa từ khóa video tham khảo', videos_fetched: 'Lấy video tham khảo', videos_searched: 'Tìm video YouTube', video_added: 'Lưu video tham khảo', source_removed: 'Bỏ nguồn nội dung', post_deleted: 'Xóa bài nháp',
-  media_uploaded: 'Tải ảnh/video lên', media_updated: 'Sửa thông tin ảnh/video', media_deleted: 'Xóa ảnh/video khỏi kho', ai_models_updated: 'Đổi model Claude', prompt_accepted: 'Thêm prompt bổ sung', prompt_dismissed: 'Bỏ qua prompt đề xuất', rules_updated: 'Sửa quy định đăng bài', ai_written: 'AI viết bài', ai_media_prompt: 'AI tạo prompt hình ảnh, video', media_to_prompt: 'Ảnh, video thành prompt', prompt_extra_added: 'Lưu prompt bổ sung', api_key_created: 'Tạo mã API', api_key_revoked: 'Thu hồi mã API', api_post_created: 'API tạo bài chờ duyệt', api_knowledge_added: 'API thêm tài liệu kiến thức', api_media_uploaded: 'API tải ảnh/clip vào Kho', api_post_updated: 'API sửa bài chờ duyệt',
+  media_uploaded: 'Tải ảnh/video lên', media_updated: 'Sửa thông tin ảnh/video', media_deleted: 'Xóa ảnh/video khỏi kho', ai_models_updated: 'Đổi model Claude', prompt_accepted: 'Thêm prompt bổ sung', prompt_dismissed: 'Bỏ qua prompt đề xuất', rules_updated: 'Sửa quy định đăng bài', ai_written: 'AI viết bài', ai_media_prompt: 'AI tạo prompt hình ảnh, video', media_to_prompt: 'Ảnh, video thành prompt', prompt_extra_added: 'Lưu prompt bổ sung', api_key_created: 'Tạo mã API', api_key_revoked: 'Thu hồi mã API', api_post_created: 'API tạo bài chờ duyệt', api_knowledge_added: 'API thêm tài liệu kiến thức', api_media_uploaded: 'API tải ảnh/clip vào Kho', api_post_updated: 'API sửa bài chờ duyệt', api_key_updated: 'Đổi quyền tin nhắn của mã API', webhook_created: 'Thêm webhook', webhook_updated: 'Sửa webhook', webhook_deleted: 'Xóa webhook', webhook_rotated: 'Đổi khóa ký webhook', webhook_tested: 'Gửi thử webhook', webhook_retried: 'Gửi lại webhook',
   inbox_replied: 'Trả lời khách', autoreply_updated: 'Sửa tự trả lời bình luận',
   topics_seeded: 'Nạp bộ chủ đề mẫu', topics_replaced: 'Thay bộ chủ đề mẫu', topic_created: 'Thêm chủ đề', topic_updated: 'Sửa chủ đề', topic_deleted: 'Xóa chủ đề', page_brief_updated: 'Sửa hồ sơ Fanpage',
   knowledge_added: 'Nạp tài liệu', knowledge_updated: 'Sửa tài liệu kiến thức', knowledge_deleted: 'Xóa kiến thức', suggestion_accepted: 'Chấp nhận đề xuất chủ đề', suggestion_dismissed: 'Bỏ qua đề xuất chủ đề',
@@ -3121,22 +3121,42 @@ function bindCoworkKeys(v, reload) {
 // ---------- Kết nối API, MCP cho hệ thống bên ngoài (Chủ hệ thống) ----------
 async function viewApi() {
   layout('ket-noi-api', 'Kết nối API, MCP', 'Cho phần mềm khác, Claude hoặc đối tác truy cập FarmBase Social bằng mã API', '<div class="muted">Đang tải…</div>');
-  const d = await api('/api/api-keys');
+  const [d, wh] = await Promise.all([api('/api/api-keys'), api('/api/webhooks')]);
   const v = document.getElementById('view');
   const base = location.origin;
   const pname = (id) => d.pages.find((p) => p.id === id)?.name || id;
+  const WST = { ok: ['ok', 'Đã nhận'], pending: ['', 'Đang gửi'], failed: ['warn', 'Lỗi, sẽ gửi lại'], gave_up: ['err', 'Dừng gửi'] };
+  const hookRow = (w) => `<tr><td data-l="Webhook"><b>${esc(w.name)}</b> ${w.active ? '' : '<span class="badge off">Tạm dừng</span>'}<div class="muted small ellipsis" style="max-width:340px">${esc(w.url)}</div><div class="muted small"><code>${esc(w.secret_prefix)}…</code></div></td>
+      <td data-l="Sự kiện, Fanpage" class="small">${w.events.map((e) => esc(e)).join(', ')}<div class="muted">${w.page_ids ? w.page_ids.map((x) => esc(pname(x))).join(', ') : 'Mọi Fanpage'}</div></td>
+      <td data-l="Tình trạng" class="small">${w.last_ok_at ? `Nhận tốt lần cuối ${fmtTime(w.last_ok_at)}` : 'Chưa gửi thành công'}${w.fail_streak ? `<div class="err-t">Lỗi ${w.fail_streak} lần liên tiếp: ${esc(w.last_error || '')}</div>` : ''}
+        <div class="muted">24 giờ: ${w.day.ok || 0} đã nhận${w.day.failed ? `, ${w.day.failed} chờ gửi lại` : ''}${w.day.gave_up ? `, ${w.day.gave_up} dừng gửi` : ''}</div></td>
+      <td><div class="row"><button class="btn ghost sm" data-whtest="${w.id}">Gửi thử</button><button class="btn ghost sm" data-whlog="${w.id}">Nhật ký</button>
+        <button class="btn ghost sm" data-whact="${w.id}" data-on="${w.active ? 1 : 0}">${w.active ? 'Tạm dừng' : 'Bật lại'}</button><button class="btn ghost sm" data-whrot="${w.id}">Đổi khóa ký</button><button class="btn ghost sm danger" data-whdel="${w.id}">Xóa</button></div></td></tr>
+      <tr hidden data-whbox="${w.id}"><td colspan="4"></td></tr>`;
   v.innerHTML = `<section class="card"><h2>Tạo mã API</h2>
-      <p class="small">Mã API chỉ đọc dữ liệu, tải ảnh/clip vào Kho hoặc tạo bài ở trạng thái <b>nháp, chờ duyệt</b> (kể cả Reels, giờ hẹn). Mã không đăng bài, không duyệt bài, không gửi tin nhắn và không xóa dữ liệu. Mỗi mã chỉ hiện một lần; mất mã thì thu hồi và tạo mã mới.</p>
+      <p class="small">Mã API chỉ đọc dữ liệu, tải ảnh/clip vào Kho hoặc tạo bài ở trạng thái <b>nháp, chờ duyệt</b> (kể cả Reels, giờ hẹn). Mã không đăng bài, không duyệt bài và không xóa dữ liệu; mã chỉ đọc và trả lời tin nhắn khách khi Quý khách bật quyền tin nhắn. Mỗi mã chỉ hiện một lần; mất mã thì thu hồi và tạo mã mới.</p>
       <label for="akname">Tên mã (phần mềm hoặc đối tác dùng mã)</label><input id="akname" maxlength="80" placeholder="Ví dụ: n8n văn phòng, Claude Code của nhóm nội dung">
       <label for="akscope">Quyền</label><select id="akscope"><option value="api_read">Chỉ đọc: Fanpage, bài đăng, chủ đề, kho kiến thức</option><option value="api_write">Đọc, tải ảnh/clip vào Kho, tạo bài chờ duyệt (Reels, hẹn giờ), thêm tài liệu</option></select>
       <div class="small" style="margin-top:10px">Fanpage được dùng <span class="muted">(không chọn Trang nào = mọi Trang)</span></div>
       <div class="akpages">${d.pages.map((p) => `<label class="check"><input type="checkbox" value="${esc(p.id)}" data-akpage> ${esc(p.name)}</label>`).join('') || '<div class="muted small">Chưa có Fanpage.</div>'}</div>
+      <label class="check"><input type="checkbox" id="akinbox"> Cho phép đọc hộp thư và <b>trả lời khách</b> (tin nhắn Messenger, bình luận) qua API: tin trả lời được gửi thật tới khách</label>
       <div class="actions"><button class="btn" id="aknew">Tạo mã API</button></div><div id="akout"></div></section>
     <section class="card"><h2>Mã API đang có</h2>
       ${d.items.length ? `<div class="tscroll"><table class="cards"><thead><tr><th>Tên</th><th>Quyền, Fanpage</th><th>Dùng lần cuối</th><th></th></tr></thead><tbody>${d.items.map((k) => `<tr><td data-l="Tên">${esc(k.name)}<div class="muted small"><code>${esc(k.prefix)}…</code> · ${esc(k.user_name || '')}</div></td>
-        <td data-l="Quyền, Fanpage" class="small">${esc(d.scopes[k.scope] || k.scope)}<div class="muted">${k.page_ids ? k.page_ids.map((x) => esc(pname(x))).join(', ') : 'Mọi Fanpage'}</div></td>
+        <td data-l="Quyền, Fanpage" class="small">${esc(d.scopes[k.scope] || k.scope)}${k.inbox ? ' <span class="badge ok">Đọc, trả lời tin nhắn</span>' : ''}<div class="muted">${k.page_ids ? k.page_ids.map((x) => esc(pname(x))).join(', ') : 'Mọi Fanpage'}</div></td>
         <td data-l="Dùng lần cuối" class="small">${k.revoked_at ? `Đã thu hồi ${fmtTime(k.revoked_at)}` : k.last_used_at ? fmtTime(k.last_used_at) : 'chưa dùng'}</td>
-        <td>${k.revoked_at ? '' : `<button class="btn ghost sm danger" data-akrev="${k.id}">Thu hồi</button>`}</td></tr>`).join('')}</tbody></table></div>` : '<div class="muted small">Chưa có mã API nào.</div>'}</section>
+        <td>${k.revoked_at ? '' : `<div class="row"><button class="btn ghost sm" data-akinbox="${k.id}" data-on="${k.inbox ? 1 : 0}">${k.inbox ? 'Tắt quyền tin nhắn' : 'Bật quyền tin nhắn'}</button><button class="btn ghost sm danger" data-akrev="${k.id}">Thu hồi</button></div>`}</td></tr>`).join('')}</tbody></table></div>` : '<div class="muted small">Chưa có mã API nào.</div>'}</section>
+    <section class="card" id="webhook"><h2>Webhook: báo ngay khi Fanpage có tin nhắn</h2>
+      <p class="small">Khi khách nhắn tin hoặc bình luận, FarmBase Social gửi ngay một yêu cầu <code>POST</code> (JSON, có chữ ký) tới địa chỉ của phần mềm, đối tác (n8n, Make, CRM, chatbot...). Bên nhận tự xử lý rồi trả lời khách bằng mã API có quyền tin nhắn. Gửi lỗi thì tự gửi lại sau 1 phút, 5 phút, 30 phút, 2 giờ, 6 giờ; nhật ký giữ 30 ngày.</p>
+      <label for="whname">Tên webhook</label><input id="whname" maxlength="80" placeholder="Ví dụ: Chatbot CSKH, n8n văn phòng">
+      <label for="whurl">Địa chỉ nhận (https)</label><input id="whurl" type="url" maxlength="500" placeholder="https://phan-mem-doi-tac.vn/webhook/farmbase">
+      <div class="small" style="margin-top:10px">Sự kiện</div>
+      <div class="akpages">${Object.entries(wh.events).map(([k, label]) => `<label class="check"><input type="checkbox" value="${esc(k)}" data-whev ${k === 'message.received' ? 'checked' : ''}> <span><code>${esc(k)}</code> ${esc(label)}</span></label>`).join('')}</div>
+      <div class="small" style="margin-top:10px">Fanpage <span class="muted">(không chọn Trang nào = mọi Trang)</span></div>
+      <div class="akpages">${wh.pages.map((p) => `<label class="check"><input type="checkbox" value="${esc(p.id)}" data-whpage> ${esc(p.name)}</label>`).join('') || '<div class="muted small">Chưa có Fanpage.</div>'}</div>
+      <div class="actions"><button class="btn" id="whnew">Thêm webhook</button></div><div id="whout"></div>
+      ${wh.items.length ? `<div class="tscroll"><table class="cards"><thead><tr><th>Webhook</th><th>Sự kiện, Fanpage</th><th>Tình trạng</th><th></th></tr></thead><tbody>${wh.items.map(hookRow).join('')}</tbody></table></div>` : '<div class="muted small">Chưa có webhook nào.</div>'}
+    </section>
     <section class="card"><h2>Hướng dẫn cho bên kết nối</h2>
       <p class="small">Gửi kèm mã: <code>Authorization: Bearer fbk_…</code>. Gửi mã cho đối tác qua kênh an toàn, không dán vào nhóm chat chung.</p>
       <h3>API (REST, JSON)</h3>
@@ -3155,14 +3175,27 @@ async function viewApi() {
         <tr><td><code>PATCH /api/v1/posts/{id}</code></td><td>Sửa bài nháp, chờ duyệt do mã tạo</td><td>Ghi</td></tr>
         <tr><td><code>POST /api/v1/posts/{id}/submit</code></td><td>Gửi duyệt bài nháp</td><td>Ghi</td></tr>
         <tr><td><code>POST /api/v1/knowledge</code> {page_id, title, body, url}</td><td>Thêm tài liệu kiến thức</td><td>Ghi</td></tr>
+        <tr><td><code>GET /api/v1/conversations?page_id=&amp;kind=message&amp;unread=1&amp;since=</code></td><td>Hộp thư: cuộc trò chuyện tin nhắn, bình luận</td><td>Tin nhắn</td></tr>
+        <tr><td><code>GET /api/v1/conversations/{id}?after_id=</code></td><td>Tin nhắn của một cuộc trò chuyện (after_id: chỉ tin mới)</td><td>Tin nhắn</td></tr>
+        <tr><td><code>POST /api/v1/conversations/{id}/reply</code> {text, mode, comment_id}</td><td>Trả lời khách: mode message (Messenger, trong 24 giờ), public (trả lời bình luận), private (nhắn riêng người bình luận)</td><td>Tin nhắn</td></tr>
       </tbody></table></div>
       <div class="pre small codeblk">curl ${esc(base)}/api/v1/pages -H "Authorization: Bearer fbk_…"</div>
       <div class="small">Đăng một clip Reels chờ duyệt, hẹn 19h30 (giờ Việt Nam):</div>
       <div class="pre small codeblk">curl -X POST "${esc(base)}/api/v1/media?page_id=ID_TRANG&amp;name=clip1.mp4" -H "Authorization: Bearer fbk_…" -H "Content-Type: video/mp4" --data-binary @clip1.mp4
 curl -X POST ${esc(base)}/api/v1/posts -H "Authorization: Bearer fbk_…" -H "Content-Type: application/json" \
   -d '{"page_id":"ID_TRANG","message":"Chú thích clip","media_ids":[ID_FILE],"as_reel":true,"scheduled_at":"2026-12-12T19:30"}'</div>
+      <h3>Webhook: dữ liệu gửi tới bên nhận</h3>
+      <p class="small">Đầu yêu cầu: <code>X-FarmBase-Event</code> (tên sự kiện), <code>X-FarmBase-Event-Id</code> (trùng nhau nghĩa là gửi lại, bỏ qua được), <code>X-FarmBase-Signature: t=&lt;giây&gt;,v1=&lt;chữ ký&gt;</code>. Chữ ký là HMAC-SHA256 (hex) của chuỗi <code>t + "." + thân yêu cầu</code> bằng khóa ký <code>whsec_…</code>. Bên nhận trả mã 2xx trong 10 giây; việc lâu thì nhận trước, xử lý sau.</p>
+      <div class="pre small codeblk">${esc(JSON.stringify({ id: 'evt_…', type: 'message.received', created_at: 1765650000, page_id: 'ID_TRANG', data: { page: { id: 'ID_TRANG', name: 'Tên Fanpage' }, conversation: { id: 123, kind: 'message', customer_id: 'PSID', customer_name: 'Tên khách', can_message: true, message_window_until: 1765736400 }, message: { id: 456, direction: 'in', channel: 'message', text: 'Cho em hỏi giá dịch vụ', attachments: [], created_at: 1765650000, source: 'customer' }, reply: { method: 'POST', url: `${base}/api/v1/conversations/123/reply`, modes: ['message'] } } }, null, 1))}</div>
+      <div class="small">Kiểm tra chữ ký (Node.js):</div>
+      <div class="pre small codeblk">const [t, v1] = req.headers['x-farmbase-signature'].split(',').map((x) =&gt; x.split('=')[1]);
+const ok = crypto.createHmac('sha256', process.env.FARMBASE_WEBHOOK_SECRET).update(t + '.' + rawBody).digest('hex') === v1
+  &amp;&amp; Math.abs(Date.now() / 1000 - Number(t)) &lt; 300;</div>
+      <div class="small">Trả lời khách:</div>
+      <div class="pre small codeblk">curl -X POST ${esc(base)}/api/v1/conversations/123/reply -H "Authorization: Bearer fbk_…" -H "Content-Type: application/json" \
+  -d '{"text":"Dạ FarmBase xin gửi báo giá ạ"}'</div>
       <h3>MCP (cho Claude và tác tử AI)</h3>
-      <p class="small">Địa chỉ máy chủ MCP (Streamable HTTP): <code>${esc(base)}/api/mcp</code>. Công cụ đọc: list_pages, list_posts, get_post, list_topics, list_knowledge, list_media, suggest_times. Công cụ ghi (cần mã quyền ghi): import_media, create_post, create_posts, update_post, submit_post, add_knowledge.</p>
+      <p class="small">Địa chỉ máy chủ MCP (Streamable HTTP): <code>${esc(base)}/api/mcp</code>. Công cụ đọc: list_pages, list_posts, get_post, list_topics, list_knowledge, list_media, suggest_times. Công cụ ghi (cần mã quyền ghi): import_media, create_post, create_posts, update_post, submit_post, add_knowledge. Công cụ tin nhắn (cần mã bật quyền tin nhắn): list_conversations, get_conversation, reply_conversation.</p>
       <p class="small">Cowork trên Mac: tiện ích <a href="/cowork/farmbase-thiet-ke.mcpb" download>FarmBase Thiết kế và Đăng bài 1.2</a> có thêm các công cụ <code>fb_*</code> (tải clip từ thư mục trên máy, tạo bài Reels chờ duyệt, hẹn giờ). Cài lại tiện ích, dán mã API quyền ghi vào ô "Mã API đăng bài"; thêm skill <a href="/cowork/farmbase-dang-clip.zip" download>farmbase-dang-clip</a> để Cowork làm đúng quy trình.</p>
       <div class="small">Claude Code:</div><div class="pre small codeblk">claude mcp add --transport http farmbase-social ${esc(base)}/api/mcp --header "Authorization: Bearer fbk_…"</div>
       <div class="small">Claude Desktop (thêm vào claude_desktop_config.json):</div><div class="pre small codeblk">${esc(JSON.stringify({ mcpServers: { 'farmbase-social': { command: 'npx', args: ['-y', 'mcp-remote', `${base}/api/mcp`, '--header', 'Authorization: Bearer fbk_…'] } } }, null, 2))}</div>
@@ -3170,7 +3203,7 @@ curl -X POST ${esc(base)}/api/v1/posts -H "Authorization: Bearer fbk_…" -H "Co
   v.querySelector('#aknew').onclick = async () => {
     const page_ids = [...v.querySelectorAll('[data-akpage]:checked')].map((x) => x.value);
     try {
-      const r = await api('/api/api-keys', { method: 'POST', body: { name: v.querySelector('#akname').value, scope: v.querySelector('#akscope').value, page_ids } });
+      const r = await api('/api/api-keys', { method: 'POST', body: { name: v.querySelector('#akname').value, scope: v.querySelector('#akscope').value, page_ids, inbox: v.querySelector('#akinbox').checked } });
       v.querySelector('#akout').innerHTML = `<div class="alert warn"><div class="small">Mã API "${esc(r.name)}" (chỉ hiện lần này):</div><code class="pre" id="akkey">${esc(r.key)}</code><div class="row"><button class="btn sm" id="akcopy">Sao chép mã</button><button class="btn ghost sm" id="akdone">Xong, tải lại danh sách</button></div></div>`;
       v.querySelector('#akcopy').onclick = async () => { try { await navigator.clipboard.writeText(r.key); toast('Đã sao chép mã'); } catch { toast('Vui lòng chép tay'); } };
       v.querySelector('#akdone').onclick = () => viewApi();
@@ -3179,6 +3212,65 @@ curl -X POST ${esc(base)}/api/v1/posts -H "Authorization: Bearer fbk_…" -H "Co
   v.querySelectorAll('[data-akrev]').forEach((b) => (b.onclick = async () => {
     if (!(await confirmBox('Thu hồi mã API?', 'Phần mềm hoặc đối tác dùng mã này sẽ không truy cập được nữa.', 'Thu hồi', true))) return;
     try { await api(`/api/api-keys/${b.dataset.akrev}/revoke`, { method: 'POST' }); toast('Đã thu hồi mã'); viewApi(); } catch (e) { toast(e.message); }
+  }));
+  v.querySelectorAll('[data-akinbox]').forEach((b) => (b.onclick = async () => {
+    const on = b.dataset.on !== '1';
+    if (on && !(await confirmBox('Bật quyền tin nhắn cho mã này?', 'Phần mềm hoặc đối tác dùng mã sẽ đọc được hộp thư và gửi trả lời thật tới khách qua Fanpage.', 'Bật quyền'))) return;
+    try { await api(`/api/api-keys/${b.dataset.akinbox}`, { method: 'PATCH', body: { inbox: on } }); toast(on ? 'Đã bật quyền tin nhắn' : 'Đã tắt quyền tin nhắn'); viewApi(); } catch (e) { toast(e.message); }
+  }));
+  // Webhook
+  const showSecret = (title, secret) => {
+    v.querySelector('#whout').innerHTML = `<div class="alert warn"><div class="small">${esc(title)} (chỉ hiện lần này, dán vào phần mềm nhận để kiểm tra chữ ký):</div><code class="pre" id="whkey">${esc(secret)}</code><div class="row"><button class="btn sm" id="whcopy">Sao chép khóa</button><button class="btn ghost sm" id="whdone">Xong, tải lại danh sách</button></div></div>`;
+    v.querySelector('#whcopy').onclick = async () => { try { await navigator.clipboard.writeText(secret); toast('Đã sao chép khóa'); } catch { toast('Vui lòng chép tay'); } };
+    v.querySelector('#whdone').onclick = () => viewApi();
+    v.querySelector('#whout').scrollIntoView({ block: 'center' });
+  };
+  v.querySelector('#whnew').onclick = async () => {
+    const events = [...v.querySelectorAll('[data-whev]:checked')].map((x) => x.value);
+    const page_ids = [...v.querySelectorAll('[data-whpage]:checked')].map((x) => x.value);
+    try {
+      const r = await api('/api/webhooks', { method: 'POST', body: { name: v.querySelector('#whname').value, url: v.querySelector('#whurl').value, events, page_ids } });
+      showSecret(`Khóa ký của webhook "${r.webhook.name}"`, r.secret);
+    } catch (e) { toast(e.message); }
+  };
+  const resultText = (r) => (r.status === 'ok' ? `Bên nhận đã nhận (mã ${r.response_code})` : `${r.error || 'Lỗi'}${r.status === 'failed' ? ', sẽ tự gửi lại' : ''}`);
+  v.querySelectorAll('[data-whtest]').forEach((b) => (b.onclick = async () => {
+    b.disabled = true;
+    try { const r = await api(`/api/webhooks/${b.dataset.whtest}/test`, { method: 'POST' }); toast(resultText(r.delivery)); viewApi(); } catch (e) { toast(e.message); b.disabled = false; }
+  }));
+  v.querySelectorAll('[data-whact]').forEach((b) => (b.onclick = async () => {
+    try { await api(`/api/webhooks/${b.dataset.whact}`, { method: 'PATCH', body: { active: b.dataset.on !== '1' } }); viewApi(); } catch (e) { toast(e.message); }
+  }));
+  v.querySelectorAll('[data-whrot]').forEach((b) => (b.onclick = async () => {
+    if (!(await confirmBox('Đổi khóa ký?', 'Khóa cũ hết hiệu lực ngay: bên nhận cần cập nhật khóa mới để kiểm tra chữ ký.', 'Đổi khóa'))) return;
+    try { const r = await api(`/api/webhooks/${b.dataset.whrot}/rotate`, { method: 'POST' }); showSecret('Khóa ký mới', r.secret); } catch (e) { toast(e.message); }
+  }));
+  v.querySelectorAll('[data-whdel]').forEach((b) => (b.onclick = async () => {
+    if (!(await confirmBox('Xóa webhook?', 'Bên nhận sẽ không nhận được tin nhắn mới nữa; nhật ký gửi của webhook này cũng bị xóa.', 'Xóa', true))) return;
+    try { await api(`/api/webhooks/${b.dataset.whdel}`, { method: 'DELETE' }); toast('Đã xóa webhook'); viewApi(); } catch (e) { toast(e.message); }
+  }));
+  const openLog = async (id) => {
+    const box = v.querySelector(`[data-whbox="${id}"]`);
+    const td = box.firstElementChild;
+    box.hidden = false;
+    td.innerHTML = '<div class="muted small">Đang tải…</div>';
+    try {
+      const r = await api(`/api/webhooks/${id}/deliveries`);
+      td.innerHTML = r.deliveries.length ? `<div class="small"><b>50 lần gửi gần nhất</b></div>${r.deliveries.map((x) => `<div class="small" style="border-top:1px solid var(--line);padding:6px 0">
+        <span class="badge ${WST[x.status]?.[0] || ''}">${WST[x.status]?.[1] || esc(x.status)}</span> <code>${esc(x.event)}</code> · ${fmtTime(x.created_at)} · ${x.attempts} lần gửi${x.response_code ? ` · mã ${x.response_code}` : ''}${x.duration_ms != null ? ` · ${x.duration_ms} ms` : ''}
+        ${x.error ? `<div class="err-t">${esc(x.error)}${x.next_retry_at ? ` · gửi lại lúc ${fmtTime(x.next_retry_at)}` : ''}</div>` : ''}
+        ${x.payload?.data?.message?.text ? `<div class="muted ellipsis">${esc(x.payload.data.conversation?.customer_name || '')}: ${esc(x.payload.data.message.text)}</div>` : ''}
+        ${x.status !== 'ok' ? `<button class="btn ghost sm" data-whretry="${x.id}">Gửi lại ngay</button>` : ''}</div>`).join('')}` : '<div class="muted small">Chưa có lần gửi nào.</div>';
+      td.querySelectorAll('[data-whretry]').forEach((b) => (b.onclick = async () => {
+        b.disabled = true;
+        try { const x = await api(`/api/webhooks/deliveries/${b.dataset.whretry}/retry`, { method: 'POST' }); toast(resultText(x.delivery)); openLog(id); } catch (e) { toast(e.message); b.disabled = false; }
+      }));
+    } catch (e) { td.innerHTML = `<div class="err-t small">${esc(e.message)}</div>`; }
+  };
+  v.querySelectorAll('[data-whlog]').forEach((b) => (b.onclick = () => {
+    const box = v.querySelector(`[data-whbox="${b.dataset.whlog}"]`);
+    if (!box.hidden) { box.hidden = true; return; }
+    openLog(b.dataset.whlog);
   }));
 }
 

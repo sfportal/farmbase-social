@@ -3,9 +3,11 @@
 //  - Hai quyền: 'api_read' (chỉ đọc) và 'api_write' (đọc, tải ảnh/clip vào Kho, tạo bài nháp hoặc chờ duyệt kèm clip, Reels, giờ hẹn,
 //    sửa và gửi duyệt bài của chính mã, thêm tài liệu vào kho kiến thức).
 //  - Mã có thể giới hạn theo Fanpage (lưu ở social_settings 'api_key:<id>'); không giới hạn thì theo quyền người tạo mã.
-//  - Mã API không bao giờ đăng bài, duyệt bài, gửi tin nhắn hay xóa dữ liệu: bài tạo qua API luôn ở trạng thái chờ duyệt.
+//  - Mã API không bao giờ đăng bài, duyệt bài hay xóa dữ liệu: bài tạo qua API luôn ở trạng thái chờ duyệt.
+//  - Quyền tin nhắn (tùy chọn, Chủ hệ thống bật cho từng mã, lưu 'inbox' ở 'api_key:<id>'): đọc hộp thư và trả lời khách
+//    (Messenger trong 24 giờ, trả lời hoặc nhắn riêng bình luận), dùng cùng webhook đi (webhooks.js) để bên thứ ba tự xử lý tin nhắn.
 //  - Mã API chỉ mở các đường dẫn /api/v1/* và /api/mcp; cookie đăng nhập không mở được nhóm này.
-import { HttpError, json, readJson, now } from '../lib/http.js';
+import { HttpError, json, readJson, now, ctxOf } from '../lib/http.js';
 import { allowedPageIds, requireRole } from '../lib/auth.js';
 import { audit } from '../lib/audit.js';
 import { randomToken, sha256 } from '../lib/crypto.js';
@@ -14,16 +16,21 @@ import { loadTopics } from './topics.js';
 import * as content from './content.js';
 import * as topics from './topics.js';
 import { MAX_IMPORT_VIDEO, kindOf, loadMediaList, shapeMedia, storeMedia, uploadMedia } from './media.js';
+import * as inbox from './inbox.js';
 
 export const API_SCOPES = { api_read: 'Chỉ đọc', api_write: 'Đọc, tải clip, tạo bài chờ duyệt' };
 const MAX_KEYS = 10;
 const cut = (s, n) => { const t = String(s || '').trim(); return t.length > n ? `${t.slice(0, n)}…` : t; };
 
 // ---------- Mã API ----------
-async function keyPages(env, keyId) {
+async function keyOpts(env, keyId) {
   const row = await env.DB.prepare('SELECT value FROM social_settings WHERE key = ?').bind(`api_key:${keyId}`).first();
   const v = parseJson(row?.value || '') || {};
-  return Array.isArray(v.pages) && v.pages.length ? v.pages.map(String) : null;
+  return { pages: Array.isArray(v.pages) && v.pages.length ? v.pages.map(String) : null, inbox: !!v.inbox };
+}
+async function saveKeyOpts(env, keyId, v) {
+  await env.DB.prepare('INSERT INTO social_settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at')
+    .bind(`api_key:${keyId}`, JSON.stringify(v), now()).run();
 }
 
 // Trả về "tài khoản API": quyền Biên tập viên (không duyệt, không đăng), chỉ thấy Fanpage của mã.
@@ -40,10 +47,10 @@ export async function apiUser(env, request, level = 'read') {
   const t = now();
   if (!row.last_used_at || t - row.last_used_at > 300) await env.DB.prepare('UPDATE social_api_keys SET last_used_at = ? WHERE id = ?').bind(t, row.key_id).run().catch(() => {});
   const own = await allowedPageIds(env, row);
-  const lim = await keyPages(env, row.key_id);
+  const { pages: lim, inbox: inboxOk } = await keyOpts(env, row.key_id);
   return {
     id: row.id, email: row.email, name: row.name, status: row.status, role: row.role === 'agent' ? 'agent' : 'editor',
-    api_key: { id: row.key_id, name: row.key_name, scope: row.scope },
+    api_key: { id: row.key_id, name: row.key_name, scope: row.scope, inbox: inboxOk },
     api_pages: lim ? own.filter((p) => lim.includes(p)) : own,
   };
 }
@@ -54,7 +61,7 @@ export async function listApiKeys(request, env, user) {
   const { results } = await env.DB.prepare(
     "SELECT k.id, k.name, k.prefix, k.scope, k.created_at, k.last_used_at, k.revoked_at, u.name AS user_name FROM social_api_keys k JOIN social_users u ON u.id = k.user_id WHERE k.scope IN ('api_read','api_write') ORDER BY k.id DESC LIMIT 50"
   ).all();
-  for (const r of results) r.page_ids = await keyPages(env, r.id);
+  for (const r of results) { const o = await keyOpts(env, r.id); r.page_ids = o.pages; r.inbox = o.inbox; }
   const { results: pages } = await env.DB.prepare("SELECT id, name FROM social_pages WHERE status != 'disconnected' ORDER BY name").all();
   return json({ items: results, pages, scopes: API_SCOPES });
 }
@@ -75,12 +82,23 @@ export async function createApiKey(request, env, user) {
   const t = now();
   const row = await env.DB.prepare('INSERT INTO social_api_keys (name, key_hash, prefix, scope, user_id, created_at) VALUES (?,?,?,?,?,?) RETURNING id')
     .bind(name, await sha256(key), key.slice(0, 10), scope, user.id, t).first();
-  if (pages.length) {
-    await env.DB.prepare('INSERT INTO social_settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at')
-      .bind(`api_key:${row.id}`, JSON.stringify({ pages }), t).run();
-  }
-  await audit(env, request, user.id, 'api_key_created', name, { id: row.id, scope, pages: pages.length ? pages : 'all' });
-  return json({ id: row.id, key, name, scope }, 201);
+  const inboxOk = !!b.inbox;
+  if (pages.length || inboxOk) await saveKeyOpts(env, row.id, { ...(pages.length ? { pages } : {}), ...(inboxOk ? { inbox: true } : {}) });
+  await audit(env, request, user.id, 'api_key_created', name, { id: row.id, scope, pages: pages.length ? pages : 'all', inbox: inboxOk });
+  return json({ id: row.id, key, name, scope, inbox: inboxOk }, 201);
+}
+
+// PATCH /api/api-keys/:id { inbox }: bật, tắt quyền đọc và trả lời tin nhắn của mã đang dùng
+export async function updateApiKey(request, env, user, id) {
+  requireRole(user, 'owner');
+  const k = await env.DB.prepare("SELECT id, name FROM social_api_keys WHERE id = ? AND revoked_at IS NULL AND scope IN ('api_read','api_write')").bind(Number(id)).first();
+  if (!k) throw new HttpError(404, 'Không tìm thấy mã hoặc mã đã thu hồi', 'not_found');
+  const b = await readJson(request);
+  const o = await keyOpts(env, k.id);
+  const v = { ...(o.pages ? { pages: o.pages } : {}), ...(b.inbox ? { inbox: true } : {}) };
+  await saveKeyOpts(env, k.id, v);
+  await audit(env, request, user.id, 'api_key_updated', k.name, { id: k.id, inbox: !!b.inbox });
+  return json({ id: k.id, inbox: !!b.inbox });
 }
 
 // POST /api/api-keys/:id/revoke
@@ -102,7 +120,11 @@ function pageOf(user, pid) {
   return id;
 }
 // Gọi lại API nội bộ với dữ liệu đã kiểm tra (dùng chung kiểm tra quyền, quy tắc và nhật ký sẵn có).
-const inner = (request, body, method = 'POST', url = request.url) => new Request(url, { method, headers: { 'content-type': 'application/json', 'user-agent': request.headers.get('user-agent') || 'api', 'cf-connecting-ip': request.headers.get('cf-connecting-ip') || '' }, body: body === undefined ? undefined : JSON.stringify(body) });
+const inner = (request, body, method = 'POST', url = request.url) => {
+  const r = new Request(url, { method, headers: { 'content-type': 'application/json', 'user-agent': request.headers.get('user-agent') || 'api', 'cf-connecting-ip': request.headers.get('cf-connecting-ip') || '' }, body: body === undefined ? undefined : JSON.stringify(body) });
+  if (ctxOf.has(request)) ctxOf.set(r, ctxOf.get(request)); // việc chạy nền (webhook) vẫn chạy sau khi trả lời
+  return r;
+};
 
 const VN = 7 * 3600;
 const MIN_LEAD = 15 * 60; // giờ hẹn cách hiện tại ít nhất 15 phút để kịp duyệt (Facebook cần tối thiểu 10 phút)
@@ -154,6 +176,29 @@ async function ownPost(env, user, id) {
   if (!row || !user.api_pages.includes(row.page_id)) throw new HttpError(404, 'Không tìm thấy bài', 'not_found');
   return row;
 }
+// ---------- Hộp thư qua API (mã bật quyền tin nhắn) ----------
+function needInbox(user) {
+  if (!user.api_key.inbox) throw new HttpError(403, 'Mã API này chưa được bật quyền đọc và trả lời tin nhắn (Chủ hệ thống bật trên trang Kết nối API, MCP)', 'no_inbox');
+}
+const DAY = 86400;
+const convOut = (c) => ({
+  id: c.id, page_id: c.page_id, page_name: c.page_name, kind: c.kind, customer_id: c.customer_id, customer_name: c.customer_name, customer_pic: c.customer_pic || null,
+  last_text: c.last_text, last_at: c.last_at, last_in_at: c.last_in_at, unread: c.unread,
+  can_message: c.kind === 'message' && !!c.last_in_at && now() - c.last_in_at < DAY, message_window_until: c.kind === 'message' && c.last_in_at ? c.last_in_at + DAY : null,
+});
+async function apiConv(env, user, id) {
+  const c = await env.DB.prepare('SELECT c.*, p.name AS page_name FROM social_conversations c JOIN social_pages p ON p.id = c.page_id WHERE c.id = ?').bind(Math.floor(Number(id)) || 0).first();
+  if (!c || !user.api_pages.includes(c.page_id)) throw new HttpError(404, 'Không tìm thấy cuộc trò chuyện', 'not_found');
+  return c;
+}
+async function convMessages(env, convId, after, limit) {
+  const { results } = await env.DB.prepare(
+    `SELECT m.id, m.direction, m.channel, m.text, m.fb_id, m.comment_id, m.post_id, m.auto, m.created_at, u.name AS sent_by_name
+     FROM social_messages m LEFT JOIN social_users u ON u.id = m.sent_by WHERE m.conversation_id = ? AND m.id > ? ORDER BY m.id DESC LIMIT ?`
+  ).bind(convId, after, limit).all();
+  return results.reverse().map((m) => ({ ...m, auto: !!m.auto }));
+}
+
 const NOTE = 'Bài chưa đăng: nhân sự xem và duyệt trên FarmBase Social (Lịch đăng); khi duyệt, Facebook tự đăng đúng giờ hẹn.';
 
 const OPS = {
@@ -268,6 +313,40 @@ const OPS = {
     const row = await storeMedia(env, request, user, { body, mime, size, name, pageId: pid, topicId: a.topic_id, source: a.source === 'ai' ? 'ai' : 'upload', note: a.note, maxSize: MAX_IMPORT_VIDEO, action: 'api_media_uploaded' });
     return { media: mediaOut(request, row) };
   },
+  // Cuộc trò chuyện (tin nhắn Messenger, bình luận) của các Fanpage mã được dùng, mới nhất trước.
+  async list_conversations(env, user, a) {
+    needInbox(user);
+    const pages = a.page_id ? [pageOf(user, a.page_id)] : user.api_pages;
+    if (!pages.length) return { conversations: [] };
+    const where = [`c.page_id IN (${marks(pages)})`];
+    const binds = [...pages];
+    if (['message', 'comment'].includes(a.kind)) { where.push('c.kind = ?'); binds.push(a.kind); }
+    if (a.unread === true || a.unread === 1 || a.unread === '1' || a.unread === 'true') where.push('c.unread > 0');
+    if (Number(a.since) > 0) { where.push('c.last_at >= ?'); binds.push(Math.floor(Number(a.since))); }
+    if (Number(a.before) > 0) { where.push('c.last_at < ?'); binds.push(Math.floor(Number(a.before))); }
+    const limit = Math.min(100, Math.max(1, Math.floor(Number(a.limit) || 30)));
+    const { results } = await env.DB.prepare(
+      `SELECT c.*, p.name AS page_name FROM social_conversations c JOIN social_pages p ON p.id = c.page_id WHERE ${where.join(' AND ')} ORDER BY c.last_at DESC LIMIT ?`
+    ).bind(...binds, limit).all();
+    return { conversations: results.map(convOut), more: results.length === limit };
+  },
+  // Một cuộc trò chuyện và tin nhắn (cũ trước, mới sau); after_id: chỉ lấy tin mới hơn. Không đánh dấu đã đọc.
+  async get_conversation(env, user, a) {
+    needInbox(user);
+    const c = await apiConv(env, user, a.id);
+    const limit = Math.min(200, Math.max(1, Math.floor(Number(a.limit) || 50)));
+    return { conversation: convOut(c), messages: await convMessages(env, c.id, Math.max(0, Math.floor(Number(a.after_id) || 0)), limit) };
+  },
+  // Trả lời khách: tin nhắn Messenger (trong 24 giờ kể từ tin cuối của khách), trả lời công khai hoặc nhắn riêng một bình luận.
+  async reply_conversation(env, user, a, request) {
+    needInbox(user);
+    const c = await apiConv(env, user, a.id);
+    const body = { text: a.text, ...(a.mode ? { mode: a.mode } : {}), ...(a.comment_id ? { comment_id: String(a.comment_id) } : {}) };
+    const last = (await env.DB.prepare('SELECT COALESCE(MAX(id), 0) AS n FROM social_messages WHERE conversation_id = ?').bind(c.id).first()).n;
+    await inbox.replyConversation(inner(request, body), env, user, c.id);
+    const sent = (await convMessages(env, c.id, last, 10)).filter((m) => m.direction === 'out');
+    return { ok: true, conversation: convOut(await apiConv(env, user, c.id)), sent };
+  },
   async add_knowledge(env, user, a, request) {
     pageOf(user, a.page_id);
     const res = await topics.createKnowledge(inner(request, { page_id: String(a.page_id), title: a.title, body: a.body, url: a.url }), env, user);
@@ -277,6 +356,7 @@ const OPS = {
   },
 };
 const WRITE_OPS = new Set(['create_post', 'create_posts', 'update_post', 'submit_post', 'import_media', 'add_knowledge']);
+const INBOX_OPS = new Set(['list_conversations', 'get_conversation', 'reply_conversation']);
 
 async function createOne(env, user, a, request) {
   const ids0 = [...new Set((Array.isArray(a.page_ids) ? a.page_ids : [a.page_id]).filter(Boolean).map(String))];
@@ -316,6 +396,9 @@ export async function v1UpdatePost(request, env, user, id) { return json(await O
 export const v1SubmitPost = (request, env, user, id) => run('submit_post', request, env, user, { id });
 export const v1Slots = (request, env, user) => run('suggest_times', request, env, user, q(request));
 export const v1Media = (request, env, user) => run('list_media', request, env, user, q(request));
+export const v1Conversations = (request, env, user) => run('list_conversations', request, env, user, q(request));
+export const v1Conversation = (request, env, user, id) => run('get_conversation', request, env, user, { ...q(request), id });
+export async function v1Reply(request, env, user, id) { return json(await OPS.reply_conversation(env, user, { ...(await readJson(request)), id }, request)); }
 export async function v1ImportMedia(request, env, user) { return json(await OPS.import_media(env, user, await readJson(request), request), 201); }
 // POST /api/v1/media?page_id=&name=&note=  (thân yêu cầu là chính file; ảnh tối đa 10 MB, clip tối đa 95 MB)
 export async function v1UploadMedia(request, env, user) {
@@ -342,6 +425,9 @@ export const MCP_TOOLS = [
   { name: 'create_posts', description: 'Tạo nhiều bài một lần (tối đa 20), mỗi phần tử giống create_post. Bài lỗi không chặn bài khác; kết quả báo từng bài.', inputSchema: S({ posts: { type: 'array', maxItems: 20, items: { type: 'object', properties: { page_id: PAGE, message: { type: 'string' }, media_ids: { type: 'array', items: { type: 'integer' } }, as_reel: { type: 'boolean' }, scheduled_at: {}, link: { type: 'string' }, action: { type: 'string', enum: ['submit', 'draft'] } }, required: ['page_id', 'message'] } } }, ['posts']), annotations: { readOnlyHint: false, destructiveHint: false } },
   { name: 'update_post', description: 'Sửa nội dung, clip, giờ hẹn, Reels của bài nháp/chờ duyệt/bị từ chối do chính mã tạo. Chỉ gửi trường cần đổi.', inputSchema: S({ id: { type: 'integer' }, message: { type: 'string' }, media_ids: { type: 'array', items: { type: 'integer' } }, as_reel: { type: 'boolean' }, scheduled_at: { description: 'Giờ muốn đăng: Unix giây hoặc chuỗi 2026-12-12T19:30 (không ghi múi giờ = giờ Việt Nam); cách hiện tại ít nhất 15 phút. Dùng suggest_times để chọn giờ trống.' }, link: { type: 'string' } }, ['id']), annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true } },
   { name: 'submit_post', description: 'Gửi duyệt bài nháp (hoặc bài bị từ chối đã sửa) do chính mã tạo.', inputSchema: S({ id: { type: 'integer' } }, ['id']), annotations: { readOnlyHint: false, destructiveHint: false } },
+  { name: 'list_conversations', description: 'Hộp thư: cuộc trò chuyện tin nhắn Messenger và bình luận của Fanpage, mới nhất trước. Cần mã bật quyền tin nhắn.', inputSchema: S({ page_id: PAGE, kind: { type: 'string', enum: ['message', 'comment'] }, unread: { type: 'boolean' }, since: { type: 'integer', description: 'Chỉ cuộc trò chuyện có hoạt động từ thời điểm này (Unix giây)' }, limit: { type: 'integer', minimum: 1, maximum: 100 } }), annotations: { readOnlyHint: true } },
+  { name: 'get_conversation', description: 'Xem một cuộc trò chuyện và tin nhắn (cũ trước). after_id: chỉ lấy tin mới hơn id này. Cần mã bật quyền tin nhắn.', inputSchema: S({ id: { type: 'integer' }, after_id: { type: 'integer' }, limit: { type: 'integer', minimum: 1, maximum: 200 } }, ['id']), annotations: { readOnlyHint: true } },
+  { name: 'reply_conversation', description: 'Gửi trả lời THẬT cho khách qua Fanpage: mode message (Messenger, chỉ trong 24 giờ kể từ tin cuối của khách), public (trả lời công khai bình luận) hoặc private (nhắn riêng người bình luận, 1 lần mỗi bình luận, trong 7 ngày). Cần mã bật quyền tin nhắn.', inputSchema: S({ id: { type: 'integer', description: 'id cuộc trò chuyện' }, text: { type: 'string', description: 'Nội dung, tối đa 2.000 ký tự' }, mode: { type: 'string', enum: ['message', 'public', 'private'] }, comment_id: { type: 'string', description: 'Bình luận cần trả lời (mặc định bình luận mới nhất)' } }, ['id', 'text']), annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true } },
   { name: 'add_knowledge', description: 'Thêm tài liệu vào kho kiến thức của Fanpage để trợ lý AI dùng khi viết bài. Cần mã quyền ghi.', inputSchema: S({ page_id: PAGE, title: { type: 'string' }, body: { type: 'string', description: 'Nội dung, ít nhất 20 ký tự' }, url: { type: 'string' } }, ['page_id', 'title', 'body']), annotations: { readOnlyHint: false, destructiveHint: false } },
 ];
 const VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
@@ -358,10 +444,10 @@ async function rpc(msg, request, env, user) {
         protocolVersion: VERSIONS.includes(params.protocolVersion) ? params.protocolVersion : VERSIONS[0],
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'farmbase-social', title: 'FarmBase Social', version: '1.1.0' },
-        instructions: 'Truy cập FarmBase Social: Fanpage, bài đăng, Kho ảnh/clip, chủ đề, kho kiến thức. Quy trình đăng clip: list_pages → import_media (hoặc tải file lên bằng REST/tiện ích Cowork) → suggest_times → create_post (as_reel cho clip dọc ≤ 90 giây, scheduled_at) → get_post theo dõi. Bài tạo qua đây luôn ở trạng thái nháp hoặc chờ duyệt; không đăng, không duyệt, không gửi tin nhắn, không xóa.',
+        instructions: 'Truy cập FarmBase Social: Fanpage, bài đăng, Kho ảnh/clip, chủ đề, kho kiến thức. Quy trình đăng clip: list_pages → import_media (hoặc tải file lên bằng REST/tiện ích Cowork) → suggest_times → create_post (as_reel cho clip dọc ≤ 90 giây, scheduled_at) → get_post theo dõi. Bài tạo qua đây luôn ở trạng thái nháp hoặc chờ duyệt; không đăng, không duyệt, không xóa. Mã bật quyền tin nhắn: list_conversations → get_conversation → reply_conversation (gửi thật cho khách, Messenger chỉ trong 24 giờ).',
       });
     case 'ping': return ok({});
-    case 'tools/list': return ok({ tools: user.api_key.scope === 'api_write' ? MCP_TOOLS : MCP_TOOLS.filter((t) => !WRITE_OPS.has(t.name)) });
+    case 'tools/list': return ok({ tools: MCP_TOOLS.filter((t) => (user.api_key.scope === 'api_write' || !WRITE_OPS.has(t.name)) && (user.api_key.inbox || !INBOX_OPS.has(t.name))) });
     case 'tools/call': {
       const name = params.name;
       if (!OPS[name]) return fail(-32602, `Không có công cụ ${name}`);
