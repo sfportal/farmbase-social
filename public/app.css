@@ -245,6 +245,7 @@ h2.sec { font-size: 15px; margin: 20px 0 10px; }
 .bars.dense { gap: 1px; }
 .tscroll { overflow-x: auto; }
 table.rep td:nth-child(n+2), table.rep th:nth-child(n+2) { text-align: right; white-space: nowrap; }
+table.rep td:first-child { white-space: nowrap; }
 table.rep tr.total td { border-bottom: 0; }
 @media (max-width: 640px) {
   .filters.f3 { grid-template-columns: 1fr 1fr; }

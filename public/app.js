@@ -1899,14 +1899,15 @@ async function viewPosts(q) {
 }
 
 // ---------- Báo cáo hiệu quả Fanpage ----------
-const repState = { page: '', days: 30, group: 'day', metric: 'messages_in' };
+const repState = { page: '', days: 30, group: 'day', metric: 'messages_in', heat: 'all' };
 // Chỉ số vẽ biểu đồ: [khóa, nhãn, cách lấy giá trị từ một ngày]
 const REP_SERIES = [
   ['messages_in', 'Tin nhắn từ khách', (d) => d.messages_in],
   ['comments_in', 'Bình luận của khách', (d) => d.comments_in],
   ['new_chats', 'Khách nhắn mới', (d) => d.new_chats],
   ['replies', 'Trả lời của Trang', (d) => d.replies],
-  ['engagement', 'Tương tác bài đăng', (d) => d.reactions + d.post_comments + d.shares],
+  ['engagement', 'Tương tác bài đăng', (d) => d.reactions + d.post_comments + d.shares + (d.post_views || 0)],
+  ['post_views', 'Lượt xem bài, Reels, video', (d) => d.post_views || 0],
   ['page_post_engagements', 'Tương tác với nội dung', (d) => d.insights.page_post_engagements],
   ['page_impressions_unique', 'Người tiếp cận', (d) => d.insights.page_impressions_unique],
   ['page_media_view', 'Lượt xem nội dung', (d) => d.insights.page_media_view],
@@ -2148,7 +2149,7 @@ function renderReport(d) {
     <div class="row between muted small" style="flex-wrap:nowrap"><span>${esc(periods[0].label)}</span><span>Cao nhất ${fmtNum(max)}</span><span>${esc(periods[periods.length - 1].label)}</span></div></div>`;
   const cols = [
     ['Tin nhắn', (x) => x.messages_in], ['Bình luận', (x) => x.comments_in], ['Khách mới', (x) => x.new_chats + x.new_commenters], ['Trả lời', (x) => x.replies],
-    ['Bài đăng', (x) => x.posts], ['Tương tác bài', (x) => x.reactions + x.post_comments + x.shares],
+    ['Bài đăng', (x) => x.posts], ['Lượt xem bài', (x) => x.post_views || 0], ['Tương tác bài', (x) => x.reactions + x.post_comments + x.shares + (x.post_views || 0)],
     ...['page_post_engagements', 'page_impressions_unique', 'page_media_view', 'page_total_actions', 'page_daily_follows_unique'].filter(has).map((k) => [REP_SERIES.find(([s]) => s === k)[1], (x) => x.insights[k]]),
   ];
   const table = `<details class="card" ${window.innerWidth >= 900 ? 'open' : ''}><summary><h2 style="display:inline">Bảng số liệu theo ${repState.group === 'week' ? 'tuần' : 'ngày'}</h2></summary><div class="tscroll"><table class="cards rep"><thead><tr><th>${repState.group === 'week' ? 'Tuần' : 'Ngày'}</th>${cols.map(([l]) => `<th>${esc(l)}</th>`).join('')}</tr></thead><tbody>
@@ -2157,7 +2158,7 @@ function renderReport(d) {
   const insightErr = Object.keys(m).length === 0 && d.errors.some((e) => e.source.startsWith('page_'));
   const notes = [
     d.inbox_since ? `Tin nhắn, bình luận được hệ thống ghi nhận từ ${fmtTime(d.inbox_since)} (lúc bật nhận tin tự động); trước đó chưa có số liệu.` : 'Hệ thống chưa ghi nhận tin nhắn, bình luận nào của Fanpage này.',
-    'Tương tác bài đăng là tổng cảm xúc, bình luận, chia sẻ của các bài đăng trong ngày đó (tính đến hiện tại).',
+    'Tương tác bài đăng là tổng lượt xem, cảm xúc (thích), bình luận, chia sẻ của các bài viết, video, Reels đăng trong ngày đó (tính đến hiện tại). Lượt xem Reels là số lượt phát.',
     insightErr ? 'Chưa lấy được lượt xem, người tiếp cận, người theo dõi mới từ Facebook: Chủ hệ thống cần kết nối lại Fanpage để cấp thêm quyền xem thống kê Trang.' : '',
     d.errors.some((e) => e.source === 'posts') ? `Chưa lấy được bài đăng: ${esc(d.errors.find((e) => e.source === 'posts').message)}` : '',
   ].filter(Boolean).map((t) => `<li>${t}</li>`).join('');
@@ -2173,27 +2174,39 @@ function renderReport(d) {
   const unf = m.page_daily_unfollows_unique;
   const pageCards = (d.stats.fan_count !== null ? stat('Lượt thích Trang', fmtNum(d.stats.fan_count), 'Số hiện tại') : '')
     + (d.stats.followers_count !== null ? stat('Người theo dõi', fmtNum(d.stats.followers_count), follows ? `+${fmtNum(follows.total)} trong kỳ${unf ? `, bỏ theo dõi ${fmtNum(unf.total)}` : ''}` : 'Số hiện tại') : '');
-  // Khung giờ: lưới thứ × giờ, màu một sắc đậm dần theo số tương tác.
+  // Khung giờ: lưới thứ × giờ, màu một sắc đậm dần theo số tương tác. Chọn lớp: tất cả, tin nhắn và bình luận, lượt xem, thích và chia sẻ.
   const WD = ['Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy', 'Chủ Nhật'];
-  const hmax = Math.max(0, ...d.heat.flat());
-  const hourTot = Array.from({ length: 24 }, (_, h) => d.heat.reduce((s2, r) => s2 + r[h], 0));
-  const dayTot = d.heat.map((r) => r.reduce((a, b) => a + b, 0));
+  const HEAT_MODES = [['all', 'Tất cả', d.heat], ['inbox', 'Tin nhắn, bình luận', d.heat_inbox || d.heat], ['views', 'Lượt xem bài', d.heat_views], ['reacts', 'Thích, chia sẻ bài', d.heat_reacts]].filter((x) => x[2]);
+  if (!HEAT_MODES.some((x) => x[0] === repState.heat)) repState.heat = 'all';
+  const [hk, , hgrid] = HEAT_MODES.find((x) => x[0] === repState.heat);
+  const hmax = Math.max(0, ...hgrid.flat());
+  const hourTot = Array.from({ length: 24 }, (_, h) => hgrid.reduce((s2, r) => s2 + r[h], 0));
+  const dayTot = hgrid.map((r) => r.reduce((a, b) => a + b, 0));
   const topH = hourTot.indexOf(Math.max(...hourTot)); const topD = dayTot.indexOf(Math.max(...dayTot));
   const lvl = (v) => (!v || !hmax ? 0 : Math.min(4, Math.ceil((v / hmax) * 4)));
-  const heat = `<div class="card"><h2>Khung giờ khách tương tác</h2>
-    <p class="muted small" style="margin-top:0">${hmax ? `Khách nhắn tin, bình luận nhiều nhất lúc <b>${topH}–${topH + 1} giờ</b> và vào <b>${WD[topD]}</b>. Nên đăng bài và trực hộp thư trước khung giờ này.` : 'Chưa có tin nhắn, bình luận nào trong kỳ để tính khung giờ.'}</p>
-    <div class="tscroll"><div class="heat" role="img" aria-label="Số tin nhắn và bình luận của khách theo thứ và giờ">
+  const when = `<b>${topH}–${topH + 1} giờ</b> và vào <b>${WD[topD]}</b>`;
+  const heatText = !hmax
+    ? { all: 'Chưa có tương tác nào trong kỳ để tính khung giờ.', inbox: 'Chưa có tin nhắn, bình luận nào trong kỳ để tính khung giờ.', views: 'Chưa lấy được lượt xem bài trong kỳ.', reacts: 'Chưa có lượt thích, chia sẻ bài nào trong kỳ.' }[hk]
+    : { all: `Khách tương tác (xem, thích, bình luận, nhắn tin) nhiều nhất lúc ${when}. Nên đăng bài và trực hộp thư trước khung giờ này.`,
+      inbox: `Khách nhắn tin, bình luận nhiều nhất lúc ${when}. Nên trực hộp thư trước khung giờ này.`,
+      views: `Bài đăng lúc ${when} được xem nhiều nhất.`, reacts: `Bài đăng lúc ${when} được thích, chia sẻ nhiều nhất.` }[hk];
+  const heatChips = HEAT_MODES.map(([k, l]) => `<button class="chip ${k === hk ? 'on' : ''}" data-heat="${k}">${l}</button>`).join('');
+  const heat = `<div class="card"><h2>Khung giờ khách tương tác</h2><div class="chips">${heatChips}</div>
+    <p class="muted small" style="margin-top:0">${heatText}</p>
+    <div class="tscroll"><div class="heat" role="img" aria-label="Số tương tác của khách theo thứ và giờ">
       <span></span>${Array.from({ length: 24 }, (_, h) => `<span class="hh">${h % 3 === 0 ? h : ''}</span>`).join('')}
-      ${d.heat.map((r, i) => `<span class="hd">${WD[i].replace('Thứ ', 'T').replace('Chủ Nhật', 'CN')}</span>${r.map((v, h) => `<span class="hc l${lvl(v)}" title="${WD[i]}, ${h}–${h + 1} giờ: ${v} tương tác"></span>`).join('')}`).join('')}
+      ${hgrid.map((r, i) => `<span class="hd">${WD[i].replace('Thứ ', 'T').replace('Chủ Nhật', 'CN')}</span>${r.map((v, h) => `<span class="hc l${lvl(v)}" title="${WD[i]}, ${h}–${h + 1} giờ: ${fmtNum(v)} tương tác"></span>`).join('')}`).join('')}
     </div></div>
-    <div class="row muted small heat-key">Ít <span class="hc l0"></span><span class="hc l1"></span><span class="hc l2"></span><span class="hc l3"></span><span class="hc l4"></span> Nhiều · tính trên tin nhắn và bình luận của khách trong kỳ</div></div>`;
+    <div class="row muted small heat-key">Ít <span class="hc l0"></span><span class="hc l1"></span><span class="hc l2"></span><span class="hc l3"></span><span class="hc l4"></span> Nhiều</div>
+    <p class="muted small" style="margin-bottom:0">Tin nhắn, bình luận tính theo giờ khách gửi. Lượt xem, thích, chia sẻ của bài viết, video, Reels tính vào giờ đăng bài, vì Facebook không cho biết giờ của từng lượt xem, lượt thích.</p></div>`;
   // Hiệu quả từng bài gần đây.
   const vLabel = d.views_metric === 'post_impressions_unique' ? 'người tiếp cận' : 'lượt xem';
   const recent = d.recent_posts.length ? `<div class="card"><h2>Bài đăng gần đây</h2><div class="rposts">${d.recent_posts.map((p) => `<a class="rpost" ${p.permalink_url ? `href="${esc(p.permalink_url)}" target="_blank" rel="noopener"` : ''}>
       ${p.picture ? `<img src="${esc(p.picture)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : `<div class="rtext">${esc(p.message || '(Không có chữ)')}</div>`}
-      <div class="rbody"><div class="muted small">${fmtTime(p.created_time)}</div>
+      <div class="rbody"><div class="muted small">${fmtTime(p.created_time)}${p.kind === 'reel' ? ' · Reels' : p.kind === 'video' ? ' · Video' : ''}</div>
         ${p.views !== null ? `<div class="rv"><b>${fmtNum(p.views)}</b> ${vLabel}</div>` : `<div class="rv"><b>${fmtNum(p.engagement)}</b> tương tác</div>`}
-        <div class="muted small">👍 ${fmtNum(p.reactions)} · 💬 ${fmtNum(p.comments)} · ↗ ${fmtNum(p.shares)}</div></div></a>`).join('')}</div>
+        <div class="muted small">👍 ${fmtNum(p.reactions)} · 💬 ${fmtNum(p.comments)} · ↗ ${fmtNum(p.shares)}</div>
+        ${p.views !== null ? `<div class="muted small">Tổng tương tác ${fmtNum(p.engagement)}</div>` : ''}</div></a>`).join('')}</div>
       ${d.views_metric ? '' : '<p class="muted small" style="margin-bottom:0">Lượt xem từng bài sẽ hiện sau khi Chủ hệ thống kết nối lại Fanpage và cấp quyền xem thống kê Trang.</p>'}</div>` : '';
   box.innerHTML = `<p class="muted small" style="margin-top:0">${esc(d.page.name)} · từ ${d.from.split('-').reverse().join('/')} đến ${d.to.split('-').reverse().join('/')}</p>
     ${todayBox}
@@ -2208,10 +2221,12 @@ function renderReport(d) {
     <div class="grid stats4">
       ${pageCards}
       ${d.posts ? stat('Bài đăng', fmtNum(d.posts.posts), `${fmtNum(d.posts.reactions)} cảm xúc, ${fmtNum(d.posts.post_comments)} bình luận, ${fmtNum(d.posts.shares)} chia sẻ`) : ''}
+      ${d.posts && d.posts.with_views ? stat('Lượt xem bài, Reels, video', fmtNum(d.posts.views), `Tổng tương tác bài ${fmtNum(d.posts.views + d.posts.reactions + d.posts.post_comments + d.posts.shares)}`) : ''}
       ${insightCards}
     </div>
     ${chart}${heat}${recent}${table}<div class="card"><ul class="muted small" style="margin:0;padding-left:18px">${notes}</ul></div>`;
   box.querySelectorAll('[data-m]').forEach((b) => { b.onclick = () => { repState.metric = b.dataset.m; renderReport(d); }; });
+  box.querySelectorAll('[data-heat]').forEach((b) => { b.onclick = () => { repState.heat = b.dataset.heat; renderReport(d); }; });
   box.querySelectorAll('.bar').forEach((b) => { b.onclick = () => toast(b.dataset.tip); });
 }
 
@@ -2984,7 +2999,7 @@ function engagementHtml(a) {
   const e = a.engagement;
   if (!e) return '';
   if (!e.windows?.length) return `<div class="card"><h2>Tương tác bài đã đăng</h2><div class="muted small">${e.error ? `Chưa đọc được số liệu từ Facebook: ${esc(e.error)}` : 'Chưa có bài nào trong 30 ngày qua.'}</div></div>`;
-  const w = e.windows.map((x) => `<div class="stat"><span class="muted small">${x.days} ngày qua</span><span class="n">${fmtNum(x.posts)} bài</span><span class="small">${fmtNum(x.engagement)} tương tác · TB ${fmtNum(x.avg)}/bài</span></div>`).join('');
+  const w = e.windows.map((x) => `<div class="stat"><span class="muted small">${x.days} ngày qua</span><span class="n">${fmtNum(x.posts)} bài</span><span class="small">${fmtNum(x.engagement)} thích, bình luận, chia sẻ · TB ${fmtNum(x.avg)}/bài</span>${x.views ? `<span class="small">${fmtNum(x.views)} lượt xem · TB ${fmtNum(x.avg_views)}/bài</span>` : ''}</div>`).join('');
   const x = e.extra;
   let tp = (e.topics || []).filter((t) => t.share || t.posts).map((t) => `<tr><td data-l="Chủ đề">${esc(t.title)}</td><td data-l="Kế hoạch">${t.share}%</td><td data-l="Thực tế">${t.posts ? `${t.actual}% (${t.posts} bài${t.guessed ? `, ${t.guessed} đoán` : ''})` : '–'}</td><td data-l="TB tương tác">${t.posts ? fmtNum(t.avg) : '–'}</td></tr>`).join('');
   if (x) {
@@ -2994,7 +3009,7 @@ function engagementHtml(a) {
   const head = e.evaluated !== undefined
     ? `Theo chủ đề (30 ngày, ${e.evaluated} bài nội dung: ${e.tagged} gắn chủ đề khi soạn, ${e.guessed} đoán theo từ khóa)`
     : `Theo chủ đề (30 ngày, ${e.tagged}/${e.total} bài do hệ thống đăng có gắn chủ đề)`;
-  const pl = (list) => list.map((p) => `<div class="small">• <b>${fmtNum(p.engagement)}</b> ${p.permalink_url ? `<a href="${esc(p.permalink_url)}" target="_blank" rel="noopener">${esc(p.line || '(không có chữ)')}</a>` : esc(p.line)}${p.cls ? ` <span class="muted">[${esc(engClass(p))}]</span>` : p.topic ? ` <span class="muted">[${esc(p.topic)}]</span>` : ''}</div>`).join('');
+  const pl = (list) => list.map((p) => `<div class="small">• <b>${fmtNum(p.engagement)}</b>${p.views ? ` <span class="muted">(${fmtNum(p.views)} xem)</span>` : ''} ${p.permalink_url ? `<a href="${esc(p.permalink_url)}" target="_blank" rel="noopener">${esc(p.line || '(không có chữ)')}</a>` : esc(p.line)}${p.cls ? ` <span class="muted">[${esc(engClass(p))}]</span>` : p.topic ? ` <span class="muted">[${esc(p.topic)}]</span>` : ''}</div>`).join('');
   const items = e.items || [];
   return `<section class="card eng"><div class="row between"><h2 style="margin:0">Tương tác bài đã đăng</h2><span class="muted small">cập nhật ${fmtTime(e.at)}${e.error ? ' · lần đọc gần nhất lỗi' : ''}</span></div>
     <div class="grid g3">${w}</div>
