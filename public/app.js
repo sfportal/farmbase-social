@@ -3158,6 +3158,7 @@ async function viewApi() {
       ${wh.items.length ? `<div class="tscroll"><table class="cards"><thead><tr><th>Webhook</th><th>Sự kiện, Fanpage</th><th>Tình trạng</th><th></th></tr></thead><tbody>${wh.items.map(hookRow).join('')}</tbody></table></div>` : '<div class="muted small">Chưa có webhook nào.</div>'}
     </section>
     <section class="card"><h2>Hướng dẫn cho bên kết nối</h2>
+      <div class="alert"><div class="small"><b>Link hướng dẫn gửi đối tác</b> (công khai, không cần đăng nhập, không chứa mã):</div><div class="row"><a href="/huong-dan-api.html" target="_blank" rel="noopener"><code id="docurl">${esc(base)}/huong-dan-api.html</code></a><button class="btn ghost sm" id="doccopy">Sao chép link</button></div></div>
       <p class="small">Gửi kèm mã: <code>Authorization: Bearer fbk_…</code>. Gửi mã cho đối tác qua kênh an toàn, không dán vào nhóm chat chung.</p>
       <h3>API (REST, JSON)</h3>
       <div class="tscroll"><table class="small"><thead><tr><th>Lệnh</th><th>Việc</th><th>Quyền</th></tr></thead><tbody>
@@ -3200,6 +3201,7 @@ const ok = crypto.createHmac('sha256', process.env.FARMBASE_WEBHOOK_SECRET).upda
       <div class="small">Claude Code:</div><div class="pre small codeblk">claude mcp add --transport http farmbase-social ${esc(base)}/api/mcp --header "Authorization: Bearer fbk_…"</div>
       <div class="small">Claude Desktop (thêm vào claude_desktop_config.json):</div><div class="pre small codeblk">${esc(JSON.stringify({ mcpServers: { 'farmbase-social': { command: 'npx', args: ['-y', 'mcp-remote', `${base}/api/mcp`, '--header', 'Authorization: Bearer fbk_…'] } } }, null, 2))}</div>
       <p class="muted small">Mọi bài tạo qua API, MCP hiện ở Lịch đăng với trạng thái Chờ duyệt (hoặc Nháp nếu chọn); khi duyệt, Facebook tự đăng đúng giờ hẹn. Thao tác ghi được lưu trong Nhật ký.</p></section>`;
+  v.querySelector('#doccopy').onclick = async () => { try { await navigator.clipboard.writeText(`${base}/huong-dan-api.html`); toast('Đã sao chép link hướng dẫn'); } catch { toast('Vui lòng chép tay'); } };
   v.querySelector('#aknew').onclick = async () => {
     const page_ids = [...v.querySelectorAll('[data-akpage]:checked')].map((x) => x.value);
     try {
