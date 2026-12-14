@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hướng dẫn API và MCP · FarmBase Social</title>
+<meta name="description" content="Hướng dẫn đối tác kết nối FarmBase Social: mã API, REST API đăng clip, Reels, bài chờ duyệt, MCP cho Claude, webhook tin nhắn và API trả lời khách.">
+<link rel="icon" href="/icons/icon.svg"><style>
+:root{--forest:#084C46;--leaf:#35A576;--fg:#13231F;--muted:#56675F;--line:#D8E2DB;--bg:#F6F8F5;--code:#0F2A26;color-scheme:light}
+*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:16px}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.65 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
+header{background:var(--forest);color:#fff;padding:18px 20px}header .in{max-width:1180px;margin:0 auto;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header a{color:#fff;text-decoration:none;font-weight:700}header span{opacity:.8;font-size:14px}
+.wrap{max-width:1180px;margin:0 auto;padding:0 20px;display:grid;grid-template-columns:240px minmax(0,1fr);gap:36px}
+nav.toc{position:sticky;top:0;align-self:start;max-height:100vh;overflow:auto;padding:28px 0}
+nav.toc b{display:block;font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin-bottom:8px}
+nav.toc a{display:block;color:var(--fg);text-decoration:none;font-size:14px;padding:5px 10px;border-left:2px solid var(--line)}nav.toc a:hover{border-color:var(--leaf);color:var(--forest)}
+main{padding:24px 0 60px;min-width:0}h1{font-size:30px;line-height:1.25;margin:8px 0 6px}h2{font-size:22px;margin:0 0 10px;color:var(--forest)}h3{font-size:17px;margin:22px 0 6px}
+section{background:#fff;border:1px solid var(--line);border-radius:12px;padding:22px 24px;margin-top:20px}
+.lead{font-size:17px;color:var(--muted);margin:0}.muted{color:var(--muted);font-size:14px}a{color:#1f7a55}
+code{font:13.5px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:#EEF3EF;border-radius:4px;padding:1px 5px;word-break:break-word}
+pre{position:relative;background:var(--code);color:#E4F2EA;border-radius:10px;padding:36px 16px 14px;overflow:auto;margin:10px 0 14px;font:13px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+pre code{background:none;padding:0;color:inherit;font:inherit;word-break:normal;white-space:pre}
+.copy{position:absolute;top:8px;right:8px;background:#ffffff1f;color:#fff;border:1px solid #ffffff33;border-radius:6px;font-size:12px;padding:3px 9px;cursor:pointer}.copy:hover{background:#ffffff33}
+.tbl{overflow-x:auto;margin:10px 0}table{border-collapse:collapse;width:100%;font-size:14.5px}th,td{text-align:left;vertical-align:top;padding:8px 10px;border-bottom:1px solid var(--line)}th{background:#EEF3EF;font-weight:600}
+td code{white-space:nowrap}.tag{display:inline-block;font-size:12px;font-weight:600;border-radius:999px;padding:1px 9px;white-space:nowrap}
+.r{background:#E3F1FF;color:#174A7C}.w{background:#E1F4E9;color:#17603F}.i{background:#FFF0DB;color:#8A4B00}
+.note{border-left:4px solid var(--leaf);background:#F0F8F3;padding:10px 14px;border-radius:6px;margin:12px 0}.warn{border-color:#D98A00;background:#FFF7E8}
+ol,ul{padding-left:22px}li{margin:3px 0}.steps li{margin:6px 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-top:14px}.grid div{border:1px solid var(--line);border-radius:10px;padding:12px 14px}.grid b{display:block;color:var(--forest)}
+footer{border-top:1px solid var(--line);padding-top:14px;margin-top:30px}
+@media (max-width:900px){.wrap{display:block}nav.toc{position:static;max-height:none;padding:16px 0 0}nav.toc div{display:flex;flex-wrap:wrap;gap:6px}nav.toc a{border:1px solid var(--line);border-radius:999px;padding:3px 10px;font-size:13px;background:#fff}section{padding:18px 16px}h1{font-size:25px}}
+</style></head>
+<body><header><div class="in"><a href="/">FarmBase Social</a><span>Tài liệu dành cho đối tác kết nối</span></div></header>
+<div class="wrap">
+<nav class="toc" aria-label="Mục lục"><b>Mục lục</b><div>
+<a href="#tong-quan">1. Tổng quan</a>
+<a href="#ma-api">2. Nhận mã API</a>
+<a href="#quy-uoc">3. Quy ước chung</a>
+<a href="#dang-clip">4. Ví dụ: đăng clip Reels</a>
+<a href="#rest">5. Danh mục REST API</a>
+<a href="#hop-thu">6. Hộp thư, trả lời khách</a>
+<a href="#webhook">7. Webhook tin nhắn</a>
+<a href="#mcp">8. MCP cho Claude, AI</a>
+<a href="#loi">9. Mã lỗi</a>
+<a href="#bao-mat">10. Bảo mật, giới hạn</a>
+<a href="#ho-tro">11. Hỗ trợ</a>
+</div></nav>
+<main>
+<h1>Hướng dẫn API và MCP</h1>
+<p class="lead">Kết nối phần mềm, chatbot hoặc trợ lý AI của Quý đối tác với FarmBase Social: đọc dữ liệu Fanpage, tải clip, tạo bài chờ duyệt, nhận tin nhắn khách theo thời gian thực và trả lời khách.</p>
+<p class="muted">Cập nhật ngày 14/12/2026 · Địa chỉ gốc API: <code data-base>https://farmbase-social.sfportal.workers.dev</code></p>
+
+<section id="tong-quan"><h2>1. Tổng quan</h2>
+<p>FarmBase Social là hệ thống quản lý nhiều Fanpage của FarmBase. Giải pháp FarmBase do BVI và Salefronts đồng phát triển. Quý đối tác có ba cách kết nối, dùng chung một mã API:</p>
+<div class="grid">
+<div><b>REST API</b>Gọi bằng HTTP, dữ liệu JSON. Phù hợp phần mềm, CRM, n8n, Make, Zapier.</div>
+<div><b>MCP</b>Máy chủ Model Context Protocol, để Claude và các tác tử AI dùng như công cụ.</div>
+<div><b>Webhook</b>FarmBase Social chủ động gửi tin nhắn, bình luận mới của khách tới địa chỉ của Quý đối tác.</div>
+</div>
+<div class="note"><b>Nguyên tắc an toàn:</b> mã API không bao giờ đăng bài ngay, không duyệt bài và không xóa dữ liệu. Bài tạo qua API, MCP luôn ở trạng thái <b>chờ duyệt</b> (hoặc nháp); nhân sự FarmBase duyệt trên Lịch đăng, sau đó Facebook tự đăng đúng giờ hẹn. Riêng việc trả lời khách chỉ mở khi mã được bật quyền tin nhắn.</div>
+</section>
+
+<section id="ma-api"><h2>2. Nhận mã API</h2>
+<p>Quý đối tác không tự tạo mã. Chủ hệ thống FarmBase Social tạo mã trên trang <b>Quản trị › Kết nối API, MCP</b> rồi gửi cho Quý đối tác qua kênh an toàn. Mã có dạng <code>fbk_…</code> và chỉ hiện một lần.</p>
+<div class="tbl"><table><thead><tr><th>Thiết lập của mã</th><th>Ý nghĩa</th></tr></thead><tbody>
+<tr><td><span class="tag r">Chỉ đọc</span></td><td>Xem Fanpage, bài đăng, chủ đề, kho kiến thức, Kho ảnh/clip, giờ đăng còn trống.</td></tr>
+<tr><td><span class="tag w">Ghi</span></td><td>Thêm quyền tải ảnh/clip vào Kho, tạo và sửa bài chờ duyệt (kể cả Reels, giờ hẹn), thêm tài liệu vào kho kiến thức.</td></tr>
+<tr><td><span class="tag i">Tin nhắn</span></td><td>Tùy chọn, bật riêng: đọc hộp thư và gửi trả lời <b>thật</b> tới khách (Messenger, bình luận).</td></tr>
+<tr><td>Giới hạn Fanpage</td><td>Mã có thể chỉ được dùng một số Fanpage. Gọi <code>GET /api/v1/pages</code> để biết các Trang mã được dùng.</td></tr>
+</tbody></table></div>
+<p>Khi cần đổi quyền, bật quyền tin nhắn hoặc nghi lộ mã, Quý đối tác liên hệ bộ phận hỗ trợ (mục 11). Mã bị thu hồi sẽ hết hiệu lực ngay.</p>
+</section>
+
+<section id="quy-uoc"><h2>3. Quy ước chung</h2>
+<ul>
+<li><b>Địa chỉ gốc:</b> <code data-base>https://farmbase-social.sfportal.workers.dev</code>; REST nằm dưới <code>/api/v1/</code>, MCP ở <code>/api/mcp</code>.</li>
+<li><b>Xác thực:</b> mọi yêu cầu gửi kèm đầu <code>Authorization: Bearer fbk_…</code>.</li>
+<li><b>Dữ liệu:</b> gửi và nhận JSON (<code>Content-Type: application/json</code>), mã hóa UTF-8. Riêng tải file lên thì thân yêu cầu là chính file.</li>
+<li><b>Thời gian:</b> trường thời gian trả về là Unix giây (ví dụ <code>created_at</code>); bài có thêm <code>scheduled_vn</code> dạng dễ đọc theo giờ Việt Nam. Khi gửi <code>scheduled_at</code>, dùng Unix giây hoặc chuỗi <code>2026-12-20T19:30</code> (không ghi múi giờ nghĩa là giờ Việt Nam, UTC+7).</li>
+<li><b>Lỗi:</b> mã HTTP 4xx, 5xx kèm thân <code>{"error": "Lời nhắn tiếng Việt", "code": "ma_loi"}</code>. Xem mục 9.</li>
+</ul>
+<h3>Thử kết nối</h3>
+<pre><code>curl https://farmbase-social.sfportal.workers.dev/api/v1/pages \
+  -H "Authorization: Bearer fbk_MA_CUA_QUY_DOI_TAC"</code></pre>
+<pre><code>{ "pages": [ { "id": "1234567890", "name": "Tên Fanpage", "picture_url": "https://…", "status": "active" } ] }</code></pre>
+</section>
+
+<section id="dang-clip"><h2>4. Ví dụ: đăng một clip Reels chờ duyệt</h2>
+<p>Quy trình bốn bước, cần mã quyền <span class="tag w">Ghi</span>. Thay <code>ID_TRANG</code> bằng id lấy từ <code>/api/v1/pages</code>.</p>
+<ol class="steps">
+<li><b>Tải clip vào Kho của Fanpage.</b> File trên máy (ảnh tối đa 10 MB, clip tối đa 95 MB):
+<pre><code>curl -X POST "https://farmbase-social.sfportal.workers.dev/api/v1/media?page_id=ID_TRANG&amp;name=clip1.mp4" \
+  -H "Authorization: Bearer fbk_MA_CUA_QUY_DOI_TAC" \
+  -H "Content-Type: video/mp4" \
+  --data-binary @clip1.mp4</code></pre>
+Hoặc nhập từ một link https công khai (clip tối đa 300 MB):
+<pre><code>curl -X POST https://farmbase-social.sfportal.workers.dev/api/v1/media/import \
+  -H "Authorization: Bearer fbk_MA_CUA_QUY_DOI_TAC" -H "Content-Type: application/json" \
+  -d '{"page_id":"ID_TRANG","url":"https://cdn.doi-tac.vn/clip1.mp4","name":"clip1.mp4"}'</code></pre>
+Kết quả trả về <code>media.id</code> (ví dụ <code>{"media":{"id":321,"kind":"video","name":"clip1.mp4","url":"…"}}</code>).</li>
+<li><b>Chọn giờ đăng còn trống</b> (không bắt buộc):
+<pre><code>curl "https://farmbase-social.sfportal.workers.dev/api/v1/slots?page_id=ID_TRANG&amp;days=7&amp;n=5" \
+  -H "Authorization: Bearer fbk_MA_CUA_QUY_DOI_TAC"</code></pre>
+Mỗi giờ gợi ý có <code>at</code> (Unix giây), <code>vn</code> và <code>iso</code>; <code>preferred: true</code> là khung giờ ưu tiên của Trang.</li>
+<li><b>Tạo bài chờ duyệt:</b>
+<pre><code>curl -X POST https://farmbase-social.sfportal.workers.dev/api/v1/posts \
+  -H "Authorization: Bearer fbk_MA_CUA_QUY_DOI_TAC" -H "Content-Type: application/json" \
+  -d '{
+    "page_id": "ID_TRANG",
+    "message": "Chú thích của clip, kèm hashtag",
+    "media_ids": [321],
+    "as_reel": true,
+    "scheduled_at": "2026-12-20T19:30"
+  }'</code></pre>
+<pre><code>{
+ "posts": [ { "id": 987, "page_id": "ID_TRANG", "page_name": "Tên Fanpage", "status": "pending",
+   "scheduled_at": 1797769800, "scheduled_vn": "20/12/2026 19:30", "as_reel": true,
+   "media": [ { "id": 321, "kind": "video", "name": "clip1.mp4" } ] } ],
+ "note": "Bài chưa đăng: nhân sự xem và duyệt trên FarmBase Social (Lịch đăng); …"
+}</code></pre></li>
+<li><b>Theo dõi trạng thái:</b> <code>GET /api/v1/posts/987</code>. Trạng thái đi từ <code>pending</code> (chờ duyệt) sang <code>scheduled</code> (đã duyệt, chờ giờ đăng) rồi <code>published</code>; nếu không đạt thì <code>rejected</code> kèm <code>reject_reason</code>.</li>
+</ol>
+<div class="note">Reels cần đúng <b>một</b> video, nên là clip dọc 9:16 dài 3 đến 90 giây. Bài ảnh kèm tối đa 10 ảnh, không trộn ảnh với video. Giờ hẹn phải cách hiện tại ít nhất 15 phút để kịp duyệt.</div>
+</section>
+
+<section id="rest"><h2>5. Danh mục REST API</h2>
+<p>Cột “Quyền” cho biết mã cần quyền nào. Tham số GET gửi trên địa chỉ; thân POST, PATCH gửi JSON.</p>
+<h3>Fanpage và bài đăng</h3>
+<div class="tbl"><table><thead><tr><th>Lệnh</th><th>Việc</th><th>Quyền</th></tr></thead><tbody>
+<tr><td><code>GET /api/v1/pages</code></td><td>Danh sách Fanpage mã được dùng.</td><td><span class="tag r">Đọc</span></td></tr>
+<tr><td><code>GET /api/v1/posts</code></td><td>Danh sách bài, mới nhất trước. Tham số: <code>page_id</code>, <code>status</code> (draft, pending, scheduled, published, rejected, failed, cancelled), <code>limit</code> (1 đến 100, mặc định 20), <code>offset</code>.</td><td><span class="tag r">Đọc</span></td></tr>
+<tr><td><code>GET /api/v1/posts/{id}</code></td><td>Xem một bài, kèm ảnh/clip.</td><td><span class="tag r">Đọc</span></td></tr>
+<tr><td><code>GET /api/v1/slots</code></td><td>Giờ đăng còn trống. Tham số: <code>page_id</code> (bắt buộc), <code>days</code> (1 đến 14), <code>n</code> (1 đến 10).</td><td><span class="tag r">Đọc</span></td></tr>
+<tr><td><code>POST /api/v1/posts</code></td><td>Tạo bài. Thân: <code>page_id</code> (hoặc <code>page_ids</code> để tạo cùng bài cho nhiều Trang), <code>message</code> (ít nhất 10 ký tự), <code>media_ids</code>, <code>as_reel</code>, <code>scheduled_at</code>, <code>link</code>, <code>action</code> (<code>submit</code> = gửi duyệt, mặc định; <code>draft</code> = lưu nháp).</td><td><span class="tag w">Ghi</span></td></tr>
+<tr><td><code>POST /api/v1/posts/batch</code></td><td>Tạo tối đa 20 bài một lần: <code>{"posts":[{…},{…}]}</code>. Bài lỗi không chặn bài khác; kết quả báo <code>ok</code>, <code>error</code> từng bài.</td><td><span class="tag w">Ghi</span></td></tr>
+<tr><td><code>PATCH /api/v1/posts/{id}</code></td><td>Sửa bài nháp, chờ duyệt, bị từ chối hoặc lỗi <b>do chính mã tạo</b>; chỉ gửi trường cần đổi. Bài đang chờ duyệt vẫn giữ chờ duyệt.</td><td><span class="tag w">Ghi</span></td></tr>
+<tr><td><code>POST /api/v1/posts/{id}/submit</code></td><td>Gửi duyệt bài nháp (hoặc bài bị từ chối đã sửa) do chính mã tạo.</td><td><span class="tag w">Ghi</span></td></tr>
+</tbody></table></div>
+<h3>Kho ảnh, clip</h3>
+<div class="tbl"><table><thead><tr><th>Lệnh</th><th>Việc</th><th>Quyền</th></tr></thead><tbody>
+<tr><td><code>GET /api/v1/media</code></td><td>Ảnh, clip trong Kho của Trang. Tham số: <code>page_id</code> (bắt buộc), <code>kind</code> (image, video), <code>limit</code>.</td><td><span class="tag r">Đọc</span></td></tr>
+<tr><td><code>POST /api/v1/media</code></td><td>Tải file lên. Tham số địa chỉ: <code>page_id</code>, <code>name</code>, <code>note</code>. Thân là file, <code>Content-Type</code> đúng loại: image/jpeg, image/png, image/webp, image/gif, video/mp4, video/quicktime.</td><td><span class="tag w">Ghi</span></td></tr>
+<tr><td><code>POST /api/v1/media/import</code></td><td>Nhập từ link https công khai. Thân: <code>page_id</code>, <code>url</code>, <code>name</code>, <code>note</code>. Với Google Drive, dùng link tải trực tiếp của file công khai.</td><td><span class="tag w">Ghi</span></td></tr>
+</tbody></table></div>
+<h3>Chủ đề và kho kiến thức</h3>
+<div class="tbl"><table><thead><tr><th>Lệnh</th><th>Việc</th><th>Quyền</th></tr></thead><tbody>
+<tr><td><code>GET /api/v1/topics?page_id=</code></td><td>Chủ đề nội dung của Trang (chủ đề cha, chủ đề con, hook, thông điệp, lời kêu gọi).</td><td><span class="tag r">Đọc</span></td></tr>
+<tr><td><code>GET /api/v1/knowledge?page_id=</code></td><td>Kho kiến thức: tài liệu, tin đã tóm tắt (50 mục mới nhất).</td><td><span class="tag r">Đọc</span></td></tr>
+<tr><td><code>POST /api/v1/knowledge</code></td><td>Thêm tài liệu để trợ lý AI dùng khi viết bài. Thân: <code>page_id</code>, <code>title</code>, <code>body</code> (ít nhất 20 ký tự), <code>url</code>.</td><td><span class="tag w">Ghi</span></td></tr>
+</tbody></table></div>
+<h3>Hộp thư</h3>
+<div class="tbl"><table><thead><tr><th>Lệnh</th><th>Việc</th><th>Quyền</th></tr></thead><tbody>
+<tr><td><code>GET /api/v1/conversations</code></td><td>Cuộc trò chuyện, mới nhất trước. Tham số: <code>page_id</code>, <code>kind</code> (message, comment), <code>unread=1</code>, <code>since</code>, <code>before</code> (Unix giây), <code>limit</code> (tối đa 100).</td><td><span class="tag i">Tin nhắn</span></td></tr>
+<tr><td><code>GET /api/v1/conversations/{id}</code></td><td>Một cuộc trò chuyện và tin nhắn, cũ trước. <code>after_id</code>: chỉ lấy tin mới hơn; <code>limit</code> tối đa 200. Không đánh dấu đã đọc.</td><td><span class="tag i">Tin nhắn</span></td></tr>
+<tr><td><code>POST /api/v1/conversations/{id}/reply</code></td><td>Gửi trả lời thật tới khách. Xem mục 6.</td><td><span class="tag i">Tin nhắn</span></td></tr>
+</tbody></table></div>
+</section>
+
+<section id="hop-thu"><h2>6. Hộp thư và trả lời khách</h2>
+<p>Mỗi khách nhắn Messenger là một cuộc trò chuyện <code>kind: "message"</code>; mỗi khách bình luận trên bài của Trang là một cuộc trò chuyện <code>kind: "comment"</code>. Thân yêu cầu trả lời:</p>
+<div class="tbl"><table><thead><tr><th>Trường</th><th>Ý nghĩa</th></tr></thead><tbody>
+<tr><td><code>text</code></td><td>Nội dung, tối đa 2.000 ký tự (bắt buộc).</td></tr>
+<tr><td><code>mode</code></td><td><code>message</code>: tin nhắn Messenger (mặc định với cuộc trò chuyện tin nhắn).<br><code>public</code>: trả lời công khai dưới bình luận.<br><code>private</code>: nhắn riêng người bình luận, mỗi bình luận một lần, trong 7 ngày.</td></tr>
+<tr><td><code>comment_id</code></td><td>Bình luận cần trả lời (mặc định bình luận mới nhất của cuộc trò chuyện).</td></tr>
+</tbody></table></div>
+<pre><code>curl -X POST https://farmbase-social.sfportal.workers.dev/api/v1/conversations/123/reply \
+  -H "Authorization: Bearer fbk_MA_CUA_QUY_DOI_TAC" -H "Content-Type: application/json" \
+  -d '{"text":"Dạ, FarmBase xin gửi thông tin Quý khách cần ạ."}'</code></pre>
+<div class="note warn"><b>Giới hạn 24 giờ của Messenger:</b> Facebook chỉ cho Trang nhắn lại trong 24 giờ kể từ tin nhắn cuối của khách. Quá hạn, API trả lỗi <code>window_closed</code>. Trước khi gửi, kiểm tra <code>conversation.can_message</code> và <code>message_window_until</code> (Unix giây) có sẵn trong dữ liệu cuộc trò chuyện và trong webhook.</div>
+<p>Kết quả trả về <code>{"ok": true, "conversation": {…}, "sent": [ tin vừa gửi ]}</code>. Tin trả lời được lưu vào hộp thư FarmBase Social như tin nhân viên gửi, nên nhân sự vẫn thấy đầy đủ lịch sử.</p>
+</section>
+
+<section id="webhook"><h2>7. Webhook: nhận tin nhắn, bình luận ngay khi có</h2>
+<p>Quý đối tác gửi cho FarmBase một địa chỉ <b>https công khai</b> (không dùng địa chỉ IP, localhost). Chủ hệ thống tạo webhook, chọn sự kiện và Fanpage, rồi gửi lại Quý đối tác <b>khóa ký</b> <code>whsec_…</code> để kiểm tra chữ ký.</p>
+<div class="tbl"><table><thead><tr><th>Sự kiện</th><th>Khi nào</th></tr></thead><tbody>
+<tr><td><code>message.received</code></td><td>Khách nhắn tin Messenger cho Trang.</td></tr>
+<tr><td><code>comment.received</code></td><td>Khách bình luận bài của Trang.</td></tr>
+<tr><td><code>message.sent</code></td><td>Trang gửi tin, trả lời bình luận (nhân viên, trả lời tự động, API hoặc trên Facebook). <code>message.source</code> cho biết nguồn: staff, auto, api, facebook.</td></tr>
+<tr><td><code>ping</code></td><td>Khi Chủ hệ thống bấm “Gửi thử”.</td></tr>
+</tbody></table></div>
+<h3>Yêu cầu gửi tới Quý đối tác</h3>
+<p><code>POST</code>, <code>Content-Type: application/json</code>, kèm các đầu:</p>
+<ul>
+<li><code>X-FarmBase-Event</code>: tên sự kiện.</li>
+<li><code>X-FarmBase-Event-Id</code>: mã sự kiện, trùng nghĩa là gửi lại, Quý đối tác bỏ qua được.</li>
+<li><code>X-FarmBase-Delivery</code>: số thứ tự lần gửi.</li>
+<li><code>X-FarmBase-Signature</code>: <code>t=&lt;Unix giây&gt;,v1=&lt;chữ ký&gt;</code>.</li>
+</ul>
+<pre><code>{
+ "id": "evt_…",
+ "type": "message.received",
+ "created_at": 1797760000,
+ "page_id": "ID_TRANG",
+ "data": {
+  "page": { "id": "ID_TRANG", "name": "Tên Fanpage" },
+  "conversation": { "id": 123, "kind": "message", "customer_id": "PSID", "customer_name": "Tên khách",
+    "customer_pic": null, "can_message": true, "message_window_until": 1797846400 },
+  "message": { "id": 456, "fb_id": "m_…", "direction": "in", "channel": "message",
+    "text": "Cho em hỏi về dịch vụ", "attachments": [], "created_at": 1797760000, "source": "customer" },
+  "reply": { "method": "POST", "url": "https://farmbase-social.sfportal.workers.dev/api/v1/conversations/123/reply", "modes": ["message"] }
+ }
+}</code></pre>
+<p>Với bình luận, <code>message</code> có thêm <code>comment_id</code>, <code>post_id</code>, <code>parent_id</code>, và <code>reply.modes</code> là <code>["public","private"]</code>.</p>
+<h3>Kiểm tra chữ ký</h3>
+<p>Chữ ký là HMAC-SHA256 (dạng hex) của chuỗi <code>t + "." + thân yêu cầu gốc</code> với khóa <code>whsec_…</code>. Dùng thân gốc chưa phân tích JSON, và từ chối yêu cầu lệch giờ quá 5 phút.</p>
+<p class="muted">Node.js (Express):</p>
+<pre><code>const crypto = require('crypto');
+app.post('/webhook/farmbase', express.raw({ type: 'application/json' }), (req, res) =&gt; {
+  const sig = Object.fromEntries(req.get('x-farmbase-signature').split(',').map((p) =&gt; p.split('=')));
+  const mac = crypto.createHmac('sha256', process.env.FARMBASE_WEBHOOK_SECRET)
+    .update(sig.t + '.' + req.body).digest('hex');
+  const ok = mac.length === sig.v1.length
+    &amp;&amp; crypto.timingSafeEqual(Buffer.from(mac), Buffer.from(sig.v1))
+    &amp;&amp; Math.abs(Date.now() / 1000 - Number(sig.t)) &lt; 300;
+  if (!ok) return res.sendStatus(401);
+  res.sendStatus(200);                       // trả lời ngay, xử lý sau
+  const event = JSON.parse(req.body);
+  // … đưa event vào hàng đợi của Quý đối tác
+});</code></pre>
+<p class="muted">Python (Flask):</p>
+<pre><code>import hmac, hashlib, time, os
+from flask import request, abort
+
+@app.post("/webhook/farmbase")
+def farmbase():
+    sig = dict(p.split("=", 1) for p in request.headers["X-FarmBase-Signature"].split(","))
+    body = request.get_data()
+    mac = hmac.new(os.environ["FARMBASE_WEBHOOK_SECRET"].encode(), sig["t"].encode() + b"." + body, hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(mac, sig["v1"]) or abs(time.time() - int(sig["t"])) &gt; 300:
+        abort(401)
+    event = request.get_json()
+    return "", 200</code></pre>
+<h3>Trả lời và gửi lại</h3>
+<ul>
+<li>Máy chủ của Quý đối tác cần trả mã <b>2xx trong 10 giây</b>. Việc lâu (gọi AI, tra CRM) thì nhận trước, xử lý sau.</li>
+<li>Gửi lỗi (không phải 2xx, quá giờ) thì FarmBase Social tự gửi lại sau 1 phút, 5 phút, 30 phút, 2 giờ, 6 giờ; quá 6 lần thì dừng. Nhật ký giữ 30 ngày.</li>
+<li>Thứ tự sự kiện không bảo đảm tuyệt đối: dùng <code>created_at</code> và <code>X-FarmBase-Event-Id</code> để sắp xếp, bỏ trùng.</li>
+<li>Webhook <code>message.sent</code> cũng báo các tin Quý đối tác vừa gửi qua API; nếu chatbot tự trả lời, hãy bỏ qua tin có <code>direction: "out"</code> để tránh vòng lặp.</li>
+</ul>
+</section>
+
+<section id="mcp"><h2>8. MCP cho Claude và tác tử AI</h2>
+<p>Máy chủ MCP theo chuẩn <b>Streamable HTTP</b> (JSON-RPC 2.0, không giữ phiên), xác thực bằng cùng mã API:</p>
+<pre><code>https://farmbase-social.sfportal.workers.dev/api/mcp</code></pre>
+<h3>Claude Code</h3>
+<pre><code>claude mcp add --transport http farmbase-social https://farmbase-social.sfportal.workers.dev/api/mcp \
+  --header "Authorization: Bearer fbk_MA_CUA_QUY_DOI_TAC"</code></pre>
+<h3>Claude Desktop</h3>
+<p>Thêm vào <code>claude_desktop_config.json</code> (Settings › Developer › Edit Config), rồi khởi động lại Claude Desktop. Máy cần có Node.js.</p>
+<pre><code>{
+  "mcpServers": {
+    "farmbase-social": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "https://farmbase-social.sfportal.workers.dev/api/mcp",
+               "--header", "Authorization: Bearer fbk_MA_CUA_QUY_DOI_TAC"]
+    }
+  }
+}</code></pre>
+<h3>Cursor, VS Code và công cụ khác</h3>
+<p>Công cụ hỗ trợ MCP qua HTTP có đầu xác thực thì khai báo địa chỉ và đầu <code>Authorization</code>. Ví dụ Cursor (<code>~/.cursor/mcp.json</code>):</p>
+<pre><code>{
+  "mcpServers": {
+    "farmbase-social": {
+      "url": "https://farmbase-social.sfportal.workers.dev/api/mcp",
+      "headers": { "Authorization": "Bearer fbk_MA_CUA_QUY_DOI_TAC" }
+    }
+  }
+}</code></pre>
+<h3>Công cụ MCP</h3>
+<p>Danh sách công cụ hiện ra theo quyền của mã (mã chỉ đọc không thấy công cụ ghi).</p>
+<div class="tbl"><table><thead><tr><th>Công cụ</th><th>Việc</th><th>Quyền</th></tr></thead><tbody>
+<tr><td><code>list_pages</code></td><td>Fanpage mã được dùng.</td><td><span class="tag r">Đọc</span></td></tr>
+<tr><td><code>list_posts</code>, <code>get_post</code></td><td>Danh sách bài, xem một bài.</td><td><span class="tag r">Đọc</span></td></tr>
+<tr><td><code>list_topics</code>, <code>list_knowledge</code></td><td>Chủ đề nội dung, kho kiến thức.</td><td><span class="tag r">Đọc</span></td></tr>
+<tr><td><code>list_media</code>, <code>suggest_times</code></td><td>Kho ảnh/clip, giờ đăng còn trống.</td><td><span class="tag r">Đọc</span></td></tr>
+<tr><td><code>import_media</code></td><td>Nhập ảnh, clip từ link https vào Kho.</td><td><span class="tag w">Ghi</span></td></tr>
+<tr><td><code>create_post</code>, <code>create_posts</code></td><td>Tạo một hoặc tối đa 20 bài chờ duyệt (Reels, giờ hẹn).</td><td><span class="tag w">Ghi</span></td></tr>
+<tr><td><code>update_post</code>, <code>submit_post</code></td><td>Sửa, gửi duyệt bài do mã tạo.</td><td><span class="tag w">Ghi</span></td></tr>
+<tr><td><code>add_knowledge</code></td><td>Thêm tài liệu vào kho kiến thức.</td><td><span class="tag w">Ghi</span></td></tr>
+<tr><td><code>list_conversations</code>, <code>get_conversation</code></td><td>Đọc hộp thư.</td><td><span class="tag i">Tin nhắn</span></td></tr>
+<tr><td><code>reply_conversation</code></td><td>Gửi trả lời thật tới khách (Messenger trong 24 giờ).</td><td><span class="tag i">Tin nhắn</span></td></tr>
+</tbody></table></div>
+<p>Gợi ý câu lệnh cho Claude: <i>“Liệt kê Fanpage, nhập clip từ link này vào Kho của Trang X, tìm giờ trống tối mai và tạo bài Reels chờ duyệt với chú thích sau…”</i></p>
+<h3>Gọi MCP trực tiếp (kiểm tra nhanh)</h3>
+<pre><code>curl -X POST https://farmbase-social.sfportal.workers.dev/api/mcp \
+  -H "Authorization: Bearer fbk_MA_CUA_QUY_DOI_TAC" -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'</code></pre>
+</section>
+
+<section id="loi"><h2>9. Mã lỗi thường gặp</h2>
+<div class="tbl"><table><thead><tr><th>HTTP</th><th><code>code</code></th><th>Nguyên nhân, cách xử lý</th></tr></thead><tbody>
+<tr><td>401</td><td><code>no_key</code>, <code>bad_key</code></td><td>Thiếu mã, sai mã hoặc mã đã thu hồi.</td></tr>
+<tr><td>403</td><td><code>read_only</code></td><td>Mã chỉ có quyền đọc, cần mã quyền ghi.</td></tr>
+<tr><td>403</td><td><code>no_inbox</code></td><td>Mã chưa được bật quyền tin nhắn.</td></tr>
+<tr><td>403</td><td><code>forbidden</code></td><td>Sửa, gửi duyệt bài không do mã này tạo.</td></tr>
+<tr><td>404</td><td><code>not_found</code></td><td>Không có dữ liệu, hoặc mã không được dùng Fanpage đó.</td></tr>
+<tr><td>409</td><td><code>locked</code></td><td>Bài đã duyệt, đã hẹn giờ hoặc đã đăng; cần nhân sự sửa trên hệ thống.</td></tr>
+<tr><td>400</td><td><code>bad_time</code></td><td>Giờ hẹn sai định dạng hoặc cách hiện tại dưới 15 phút.</td></tr>
+<tr><td>400</td><td><code>bad_media</code></td><td>Sai <code>media_ids</code>: file không thuộc Trang, Reels không đúng một video, quá 10 ảnh.</td></tr>
+<tr><td>400</td><td><code>bad_type</code>, <code>bad_url</code></td><td>File không phải ảnh, video hỗ trợ; link không phải https.</td></tr>
+<tr><td>413</td><td><code>too_big</code></td><td>File quá dung lượng (ảnh 10 MB, clip tải lên 95 MB, nhập link 300 MB).</td></tr>
+<tr><td>400</td><td><code>window_closed</code></td><td>Quá 24 giờ kể từ tin cuối của khách, Messenger không cho gửi.</td></tr>
+<tr><td>400</td><td><code>bad_mode</code>, <code>no_comment</code></td><td>Cách trả lời không hợp với loại cuộc trò chuyện, hoặc không tìm thấy bình luận.</td></tr>
+<tr><td>502</td><td><code>fetch_failed</code></td><td>Không tải được file từ link Quý đối tác cung cấp.</td></tr>
+</tbody></table></div>
+<p>Với MCP, lỗi trả về trong kết quả công cụ với <code>isError: true</code> và lời nhắn tiếng Việt.</p>
+</section>
+
+<section id="bao-mat"><h2>10. Bảo mật và giới hạn</h2>
+<ul>
+<li>Giữ mã API, khóa ký webhook ở biến môi trường hoặc kho bí mật phía máy chủ; không đưa vào mã nguồn công khai, ứng dụng di động hay trình duyệt, không dán vào nhóm chat chung.</li>
+<li>Mọi thao tác ghi qua API, MCP đều được lưu trong Nhật ký của FarmBase Social, kèm tên mã đã dùng.</li>
+<li>Bài đăng phải tuân thủ quy định nội dung của Fanpage; nhân sự FarmBase có quyền từ chối bài không phù hợp.</li>
+<li>Dữ liệu khách nhắn tin, bình luận chỉ dùng để chăm sóc khách hàng của FarmBase, không chia sẻ cho bên thứ ba và xóa khi kết thúc hợp tác.</li>
+<li>Giới hạn: tải lên một yêu cầu tối đa 95 MB; tạo cùng lúc tối đa 20 bài; danh sách tối đa 100 mục mỗi lần (tin nhắn 200). Vui lòng gọi vừa phải, ưu tiên webhook thay vì hỏi hộp thư liên tục.</li>
+</ul>
+</section>
+
+<section id="ho-tro"><h2>11. Hỗ trợ</h2>
+<p>Cần cấp mã, đổi quyền, đăng ký webhook hoặc gặp lỗi khi kết nối, Quý đối tác vui lòng liên hệ:</p>
+<ul>
+<li>Hotline BVI: <a href="tel:0944374068"><b>0944 374 068</b></a></li>
+<li data-email-row hidden>Email: <a data-email href="#"></a></li>
+</ul>
+<p class="muted">Khi báo lỗi, vui lòng gửi kèm thời gian gọi, lệnh đã gọi, mã HTTP và thân lỗi trả về; <b>không gửi mã API đầy đủ</b>, chỉ cần 10 ký tự đầu (ví dụ <code>fbk_Ab12Cd</code>).</p>
+</section>
+<footer class="muted"><a href="/">FarmBase Social</a> · <a href="/chinh-sach-quyen-rieng-tu.html">Quyền riêng tư</a> · <a href="/dieu-khoan.html">Điều khoản</a></footer>
+</main></div>
+<script src="/huong-dan-api.js"></script>
+</body></html>

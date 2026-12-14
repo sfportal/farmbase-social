@@ -129,6 +129,7 @@ const ROUTES = [
   ['POST', '/api/v1/conversations/:id/reply', openapi.v1Reply, { api: 'read' }],
   ['POST', '/api/mcp', openapi.mcp, { api: 'read' }],
   ['GET', '/api/mcp', openapi.mcpGet, { public: true }],
+  ['GET', '/api/huong-dan/lien-he', openapi.docsContact, { public: true }],
   ['GET', '/api/api-keys', openapi.listApiKeys],
   ['POST', '/api/api-keys', openapi.createApiKey],
   ['POST', '/api/api-keys/:id/revoke', openapi.revokeApiKey],

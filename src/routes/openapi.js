@@ -476,3 +476,7 @@ export async function mcp(request, env, user) {
 
 // GET /api/mcp: máy chủ không mở luồng SSE riêng.
 export const mcpGet = () => new Response(JSON.stringify({ error: 'Dùng POST (MCP Streamable HTTP)' }), { status: 405, headers: { allow: 'POST', 'content-type': 'application/json' } });
+
+// GET /api/huong-dan/lien-he (công khai): email hỗ trợ hiện trên trang /huong-dan-api.html cho đối tác.
+// Repo công khai nên email lấy từ biến môi trường: SUPPORT_EMAIL, không có thì PROMPT_CONTACT_EMAIL, rồi ADMIN_EMAIL.
+export const docsContact = (request, env) => json({ email: env.SUPPORT_EMAIL || env.PROMPT_CONTACT_EMAIL || env.ADMIN_EMAIL || '' });

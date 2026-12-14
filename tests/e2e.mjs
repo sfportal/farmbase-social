@@ -362,6 +362,18 @@ for (const f of ['chinh-sach-quyen-rieng-tu', 'dieu-khoan', 'xoa-du-lieu']) {
 }
 step('trang chính sách, điều khoản, xóa dữ liệu công khai, có tiếng Anh');
 
+// Trang hướng dẫn API, MCP cho đối tác: công khai, không lộ mã, email hỗ trợ lấy từ máy chủ
+{
+  const res = await fetch(`${BASE}/huong-dan-api.html`);
+  assert.equal(res.status, 200);
+  const body = await res.text();
+  for (const k of ['/api/v1/posts', '/api/mcp', 'X-FarmBase-Signature', 'window_closed', '0944 374 068', 'reply_conversation']) assert.ok(body.includes(k), `hướng dẫn API thiếu ${k}`);
+  assert.ok(!/fbk_[A-Za-z0-9_-]{20,}|whsec_[A-Za-z0-9_-]{20,}|[\w.-]+@[\w-]+\.[a-z]{2,}/i.test(body), 'hướng dẫn API không chứa mã, khóa hay email');
+  const c = await fetch(`${BASE}/api/huong-dan/lien-he`).then((r) => r.json());
+  assert.equal(c.email, 'admin@example.test');
+}
+step('trang hướng dẫn API, MCP công khai cho đối tác');
+
 // 10. Lịch đăng: soạn, gửi duyệt, duyệt, hẹn giờ, hủy lịch, từ chối, lỗi đăng (chỉ gọi Facebook giả)
 const nowS = () => Math.floor(Date.now() / 1000);
 // viewer = Biên tập, được giao Trang 222
@@ -1904,6 +1916,11 @@ for (const [label, viewport] of [['may-tinh', { width: 1366, height: 860 }], ['d
   const lib = await page.evaluate(() => ({ cards: document.querySelectorAll('.card').length, token: document.body.innerText.includes('@@EMAIL@@') || JSON.stringify(window.PROMPTS).includes('@@EMAIL@@'), ct: JSON.stringify(window.PROMPTS).includes(window.__CT), overflow: document.documentElement.scrollWidth - window.innerWidth }));
   assert.ok(lib.cards > 20 && !lib.token && lib.ct && lib.overflow <= 1, `${label} thư viện prompt: ${JSON.stringify(lib)}`);
   await page.screenshot({ path: `test-output/${label}-thu-vien-prompt.png` });
+  await page.goto(`${BASE}/huong-dan-api.html`);
+  await page.waitForSelector('[data-email-row]:not([hidden])');
+  const doc = await page.evaluate(() => ({ ov: document.documentElement.scrollWidth - window.innerWidth, copy: document.querySelectorAll('pre .copy').length, base: document.querySelector('pre code').textContent.includes(location.origin) }));
+  assert.ok(doc.ov <= 1 && doc.copy > 10 && doc.base, `${label} hướng dẫn API: ${JSON.stringify(doc)}`);
+  await page.screenshot({ path: `test-output/${label}-huong-dan-api.png`, fullPage: true });
   for (const f of ['chinh-sach-quyen-rieng-tu', 'xoa-du-lieu']) {
     await page.goto(`${BASE}/${f}.html`);
     const ov = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
