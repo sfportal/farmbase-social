@@ -138,8 +138,8 @@ const fakeGraph = createServer(async (req, res) => {
   // Website giả có RSS (để thử mục Nguồn nội dung) và video của Trang.
   if (u.pathname === '/site') { res.setHeader('content-type', 'text/html; charset=utf-8'); return res.end('<html><head><title>Tin Nông Nghiệp Thử</title><link rel="alternate" type="application/rss+xml" href="/feed.xml"></head><body>Trang chủ</body></html>'); }
   if (u.pathname === '/feed.xml') { res.setHeader('content-type', 'application/rss+xml'); return res.end(`<?xml version="1.0"?><rss version="2.0"><channel><title>Tin Nông Nghiệp Thử</title>
-    <item><title>Kỹ thuật bón phân sầu riêng mùa mưa</title><link>http://localhost:8791/bai/1</link><pubDate>Thu, 19 Nov 2026 08:00:00 +0700</pubDate><description><![CDATA[<img src="${BASE}/icons/icon.svg"><p>Bà con cần chia nhỏ lượng phân &amp; bón theo tán.</p>]]></description></item>
-    <item><title>Giá cà phê tuần này</title><link>http://localhost:8791/bai/2</link><pubDate>Wed, 18 Nov 2026 08:00:00 +0700</pubDate><description>Giá cà phê tăng nhẹ.</description></item></channel></rss>`); }
+    <item><title>Kỹ thuật bón phân sầu riêng mùa mưa</title><link>http://localhost:8791/bai/1</link><pubDate>${new Date(Date.now() - 1 * 86400000).toUTCString()}</pubDate><description><![CDATA[<img src="${BASE}/icons/icon.svg"><p>Bà con cần chia nhỏ lượng phân &amp; bón theo tán.</p>]]></description></item>
+    <item><title>Giá cà phê tuần này</title><link>http://localhost:8791/bai/2</link><pubDate>${new Date(Date.now() - 2 * 86400000).toUTCString()}</pubDate><description>Giá cà phê tăng nhẹ.</description></item></channel></rss>`); }
   if (u.pathname === '/youtube/v3/search') {
     res.setHeader('content-type', 'application/json');
     if (u.searchParams.get('key') !== 'khoa-thu') { res.statusCode = 403; return res.end(JSON.stringify({ error: { errors: [{ reason: 'forbidden' }] } })); }
