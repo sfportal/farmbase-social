@@ -4,6 +4,9 @@
   "name": "farmbase-social",
   "main": "src/index.js",
   "compatibility_date": "2026-10-01",
+  // Webhook đi tới Worker khác cùng tài khoản trên *.workers.dev (ví dụ TheMany): không có cờ này Cloudflare chặn
+  // bằng lỗi 1042 (HTTP 404). Cờ cho fetch() đi như từ Internet công khai.
+  "compatibility_flags": ["global_fetch_strictly_public"],
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",
