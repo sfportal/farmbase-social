@@ -662,3 +662,15 @@ fieldset.dqset legend { font-weight: 700; padding: 0 4px; }
   .sat3 { grid-template-columns: 1fr 1fr; }
 }
 table.cards tr[hidden] { display: none !important; }
+
+/* Thiết lập clip trong khung Soạn bài, trang Nhóm khách xem clip */
+.clipset { border: 1px solid var(--line); border-radius: 10px; padding: 4px 12px 12px; margin: 12px 0; min-width: 0; }
+.clipset[hidden] { display: none; }
+.clipset legend { font-weight: 600; padding: 0 6px; }
+.cliptags { margin: 4px 0; }
+.audclip { display: flex; gap: 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+.audclip:first-child { border-top: 0; }
+.audclip .grow { min-width: 0; }
+.audclip select { width: 220px; flex: none; }
+#plf select { width: 220px; }
+@media (max-width: 720px) { .audclip { flex-direction: column; align-items: stretch; } .audclip select, #plf select { width: 100%; } }

@@ -8,6 +8,7 @@ import { HttpError, json, readJson, now } from '../lib/http.js';
 import { allowedPageIds, requireRole } from '../lib/auth.js';
 import { audit } from '../lib/audit.js';
 import { generate, parseJson, aiProvider, PROVIDER_LABELS, PRICES, claudeModels, MODEL_CHOICES, costPerPost } from '../lib/ai.js';
+import { styleNote } from '../lib/audience.js';
 import { getRules, getPageStyles, enforceStyle, tidy, ruleLimits } from './writing.js';
 import { loadTopics, getBrief } from './topics.js';
 import { fetchText, parseFeed, parseWp, parseNews } from './sources.js';
@@ -146,6 +147,7 @@ export function ruleCheck(text, { campaign = false, stats = false } = {}) {
 }
 
 function footerFor(st, style) {
+  if (style.community) return style.hashtags || ''; // Trang cộng đồng: không gắn liên hệ, kể cả liên hệ chung
   const has = style.cta || style.hotline || style.website || style.hashtags;
   if (!has) return null;
   const contact = [style.cta, style.hotline, style.website ? `Website: ${style.website}` : ''].filter(Boolean).join('\n');
@@ -154,7 +156,7 @@ function footerFor(st, style) {
 function compose(st, style, body, source = '') {
   const clean = enforceStyle(body, { rules: st.value, strip: true, source });
   const foot = footerFor(st, style);
-  if (foot) return [clean, foot].filter(Boolean).join('\n\n').slice(0, 4800);
+  if (foot !== null) return [clean, foot].filter(Boolean).join('\n\n').slice(0, 4800);
   return enforceStyle(body, { rules: st.value, contact: st.contact, hashtags: st.hashtags, source }).slice(0, 4800);
 }
 
@@ -266,7 +268,7 @@ Phân bổ theo tỷ trọng chủ đề. Định dạng: CẢ TUẦN CHỈ 1 B�
 ${days.map((d) => `NGAY ${d} (${weekday(d)})`).join('\n')}
 ${feedback ? `\nGÓP Ý CỦA NGƯỜI DUYỆT CHO KẾ HOẠCH (bắt buộc làm theo): ${feedback}\n` : ''}${prev && feedback ? `\nKẾ HOẠCH CŨ:\n${cut(prev.body, 2500)}\n` : ''}
 Trả JSON {"focus":"định hướng tuần 1–2 câu: muốn đạt gì","note":"điều có thể thay đổi theo dữ liệu hoặc tin tức","website":[{"title":"tiêu đề bài website gợi ý (dưới 60 ký tự)","outline":"dàn ý 3–5 ý","topic_id":0}],"days":[{"date":"YYYY-MM-DD","posts":[{"topic_id":0,"angle":"góc bài cụ thể","format":"định dạng","visual":"hình ảnh/video cần thiết kế","prompt_id":"mã prompt của chủ đề","time":"HH:MM","why":"vì sao bài này vào ngày này"}]}]}`;
-  const { text, provider } = await generate(env, { tier: 'write', maxTokens: 6000, system: `${assistantSystem(st.value, page, style.note)}\n\n${ctx.text}`, prompt });
+  const { text, provider } = await generate(env, { tier: 'write', maxTokens: 6000, system: `${assistantSystem(st.value, page, styleNote(style))}\n\n${ctx.text}`, prompt });
   const plan = parseJson(text);
   if (!plan || !Array.isArray(plan.days)) throw new HttpError(502, 'AI chưa trả về kế hoạch hợp lệ, vui lòng thử lại', 'ai_bad');
   const valid = new Set(ctx.subs.map((s) => s.id));
@@ -479,7 +481,7 @@ ${photos}
 ${MEDIA_GUIDE}
 ${MEDIA_ALIGN}
 Trả JSON {"posts":[{"option":"A","topic_id":0,"angle":"góc tiếp cận 3–8 chữ","hook":"câu móc","message":"thân bài hoàn chỉnh (gồm hook ở đầu, không gồm liên hệ và hashtag)","visual":"tóm tắt hình ảnh hoặc video cần làm (1–2 câu)","prompt_id":"mã mẫu prompt đã chọn","media_prompt":"8 mục như hướng dẫn","storyboard":"nếu là video; không thì để trống","reason":"vì sao phương án này hiệu quả hôm đó (1–2 câu, có thể dựa vào tương tác)","source":"link nguồn nếu dùng tin tức, không thì để trống"${cfg.website && i === 0 ? ',"website":{"title":"tiêu đề bài website dưới 60 ký tự","outline":"dàn ý 3–5 ý"}' : ''}}]}`;
-      const { text, provider } = await generate(env, { tier: 'write', maxTokens: 3500 * nOpt, system: `${assistantSystem(st.value, page, style.note)}\n\n${ctx.text}`, prompt });
+      const { text, provider } = await generate(env, { tier: 'write', maxTokens: 3500 * nOpt, system: `${assistantSystem(st.value, page, styleNote(style))}\n\n${ctx.text}`, prompt });
       const out = parseJson(text);
       let posts = Array.isArray(out?.posts) ? out.posts : Array.isArray(out) ? out : out?.message ? [out] : [];
       // AI trả JSON bị cắt hoặc chỉ trả văn bản: vẫn lấy được thân bài đầu tiên.
@@ -542,7 +544,7 @@ Lời dẫn 60 đến 120 chữ, viết bằng lời của Trang (không chép c
 TIN CÓ THỂ CHỌN:
 ${cands.map((n, i) => `[TIN ${i + 1}] ${cut(n.title, 160)} — ${cut(n.digest, 360)} — báo: ${pub(n)}`).join('\n')}
 Trả JSON {"pick":1,"topic_id":0,"hook":"câu móc","message":"lời dẫn hoàn chỉnh (không gồm liên kết, nguồn, liên hệ, hashtag)","reason":"vì sao chọn tin này (1 câu)"}`;
-  const { text, provider } = await generate(env, { tier: 'write', maxTokens: 1500, system: `${assistantSystem(st.value, page, style.note)}\n\n${ctx.text}`, prompt });
+  const { text, provider } = await generate(env, { tier: 'write', maxTokens: 1500, system: `${assistantSystem(st.value, page, styleNote(style))}\n\n${ctx.text}`, prompt });
   const out = parseJson(text) || {};
   const n = cands[Math.max(0, Math.min(cands.length - 1, Number(out.pick) - 1 || 0))];
   const raw = tidy(String(out.message || '')).slice(0, 2500);
@@ -856,7 +858,7 @@ export async function reviseDraft(request, env, user, id) {
   const lib = await promptLibrary(env);
   const tplIds = mediaTemplates(lib, { campaign, ids: (sub?.prompt_ids || '').split(','), format: `${sub?.formats || ''} ${meta.visual || ''}` });
   const { text, provider } = await generate(env, {
-    tier: 'write', maxTokens: 6000, system: `${assistantSystem(st.value, page, style.note)}\n\n${ctx.text}`,
+    tier: 'write', maxTokens: 6000, system: `${assistantSystem(st.value, page, styleNote(style))}\n\n${ctx.text}`,
     prompt: `[VIEC:revise] Viết lại bài dưới đây theo góp ý của người duyệt. Giữ dữ kiện đúng, không thêm số liệu mới${stats ? ' (được dùng số liệu triển khai có trong hồ sơ Fanpage vì người duyệt yêu cầu)' : ''}.
 ${sub ? `CHỦ ĐỀ CON HIỆN TẠI: (id ${sub.id}) ${sub.title} | CTA: ${sub.cta}` : 'Bài chưa gắn chủ đề con: chọn chủ đề con hợp nhất trong danh sách (ghi đúng id).'}
 GÓP Ý: ${feedback}

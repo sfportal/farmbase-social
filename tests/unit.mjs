@@ -167,3 +167,26 @@ assert.equal(enforceStyle('Chào bà con.\n\nDakLak FarmBase', { strip: true }),
   assert.equal(COPHAM.pillars.length, 8); assert.equal(COPHAM.items.length, 6);
 }
 console.log('unit: đạt');
+
+// Trang cộng đồng, nhóm khách xem clip
+{
+  const { communityWarnings, PROVINCES, clipFields, aiLabelOn } = await import('../src/lib/audience.js');
+  const { placeId, sumClips, readReelMetrics } = await import('../src/routes/audience.js');
+  assert.equal(PROVINCES.length, 34); assert.equal(new Set(PROVINCES).size, 34);
+  // Nội dung thật của kênh không bị cảnh báo nhầm
+  for (const ok of ['Một ngàn cân mà cân lên chỉ có 500 ký', 'Bón 5 kg mỗi gốc, tưới 3 lần', 'Đà Lạt mùa này lạnh', '10 đồng bào Ê Đê kể chuyện', 'Năm 2026 trồng 1.200 cây', 'Tập 10 đăng lúc 19h30']) assert.deepEqual(communityWarnings(ok), [], ok);
+  assert.deepEqual(communityWarnings('#FarmBase'), ['tên FarmBase']);
+  assert.deepEqual(communityWarnings('Phân này 50k một bao'), ['giá tiền']);
+  assert.deepEqual(communityWarnings('Cà phê 120.000 đồng'), ['giá tiền']);
+  assert.deepEqual(communityWarnings('Mua ngay hôm nay'), ['lời mời mua hoặc liên hệ']);
+  assert.equal(placeId('https://www.facebook.com/profile.php?id=123456'), '123456');
+  assert.equal(placeId('https://facebook.com/pages/Gia-Lai/1234567/'), '1234567');
+  assert.equal(placeId('https://facebook.com.xau.vn/1234567'), null);
+  assert.equal(aiLabelOn({ ai_label: null }, { community: 1 }), true);
+  assert.equal(aiLabelOn({ ai_label: 0 }, { community: 1 }), false);
+  assert.equal(clipFields({}, { audience: 'htx' }).audience, 'htx');
+  const s = sumClips([{ views: 100, avg_ms: 10000, shares: null }, { views: 300, avg_ms: 2000, shares: null }]);
+  assert.deepEqual([s.views, s.avg_ms, s.shares], [400, 4000, null]);
+  assert.equal(readReelMetrics({ data: [{ name: 'post_video_social_actions', values: [{ value: 9 }] }] }).shares, null, 'số gộp không tính là chia sẻ');
+  console.log('unit: nhóm khách, Trang cộng đồng đạt');
+}

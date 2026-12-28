@@ -7,6 +7,7 @@
 //  - Quyền tin nhắn (tùy chọn, Chủ hệ thống bật cho từng mã, lưu 'inbox' ở 'api_key:<id>'): đọc hộp thư và trả lời khách
 //    (Messenger trong 24 giờ, trả lời hoặc nhắn riêng bình luận), dùng cùng webhook đi (webhooks.js) để bên thứ ba tự xử lý tin nhắn.
 //  - Mã API chỉ mở các đường dẫn /api/v1/* và /api/mcp; cookie đăng nhập không mở được nhóm này.
+import { AUDIENCES, MAX_PROVINCES, jsonOr } from '../lib/audience.js';
 import { HttpError, json, readJson, now, ctxOf } from '../lib/http.js';
 import { allowedPageIds, requireRole } from '../lib/auth.js';
 import { audit } from '../lib/audit.js';
@@ -111,7 +112,7 @@ export async function revokeApiKey(request, env, user, id) {
 }
 
 // ---------- Nghiệp vụ dùng chung cho REST và MCP ----------
-const POST_FIELDS = 'c.id, c.page_id, p.name AS page_name, c.message, c.link, c.status, c.scheduled_at, c.published_at, c.fb_post_id, c.reject_reason, c.last_error, c.as_reel, c.media_ids, c.api_key_id, c.created_at, c.updated_at';
+const POST_FIELDS = 'c.id, c.page_id, p.name AS page_name, c.message, c.link, c.status, c.scheduled_at, c.published_at, c.fb_post_id, c.reject_reason, c.last_error, c.as_reel, c.ai_label, c.audience, c.provinces, c.media_ids, c.api_key_id, c.created_at, c.updated_at';
 const STATUSES = ['draft', 'pending', 'scheduled', 'published', 'rejected', 'failed', 'cancelled'];
 const marks = (a) => a.map(() => '?').join(',');
 function pageOf(user, pid) {
@@ -158,7 +159,7 @@ async function shapePosts(env, request, rows) {
   const t = now();
   return rows.map(({ media_ids, api_key_id, ...r }) => {
     const live = r.status === 'scheduled' && r.scheduled_at && r.scheduled_at <= t; // Facebook đã tự đăng theo lịch
-    return { ...r, status: live ? 'published' : r.status, as_reel: !!r.as_reel, scheduled_vn: vnTime(r.scheduled_at), media: ids(media_ids).map((id) => byId[id]).filter(Boolean) };
+    return { ...r, status: live ? 'published' : r.status, as_reel: !!r.as_reel, ai_label: r.ai_label === null ? null : !!r.ai_label, provinces: jsonOr(r.provinces, []), scheduled_vn: vnTime(r.scheduled_at), media: ids(media_ids).map((id) => byId[id]).filter(Boolean) };
   });
 }
 // File gắn vào bài phải thuộc Fanpage của bài (hoặc file chưa gắn Trang do chính mã tải lên).
@@ -262,7 +263,7 @@ const OPS = {
     const media = a.media_ids !== undefined ? await checkMedia(env, user, row.page_id, a.media_ids, asReel)
       : asReel ? await checkMedia(env, user, row.page_id, ids(row.media_ids), true) : undefined;
     const at = a.scheduled_at === undefined ? row.scheduled_at : checkTime(parseTime(a.scheduled_at));
-    const body = { message: a.message === undefined ? row.message : String(a.message || ''), link: a.link === undefined ? row.link || '' : a.link || '', scheduled_at: at, as_reel: asReel };
+    const body = { message: a.message === undefined ? row.message : String(a.message || ''), link: a.link === undefined ? row.link || '' : a.link || '', scheduled_at: at, as_reel: asReel, ...clipArgs(a) };
     if (media !== undefined) body.media_ids = media;
     await content.updateContent(inner(request, body, 'PATCH'), env, user, row.id);
     if (row.status === 'pending') await env.DB.prepare("UPDATE social_content SET status = 'pending' WHERE id = ? AND status = 'draft'").bind(row.id).run();
@@ -358,6 +359,9 @@ const OPS = {
 const WRITE_OPS = new Set(['create_post', 'create_posts', 'update_post', 'submit_post', 'import_media', 'add_knowledge']);
 const INBOX_OPS = new Set(['list_conversations', 'get_conversation', 'reply_conversation']);
 
+// Trường riêng của clip: chỉ chuyển tiếp trường có gửi.
+const clipArgs = (a) => Object.fromEntries(['ai_label', 'audience', 'provinces'].filter((k) => a[k] !== undefined).map((k) => [k, a[k]]));
+
 async function createOne(env, user, a, request) {
   const ids0 = [...new Set((Array.isArray(a.page_ids) ? a.page_ids : [a.page_id]).filter(Boolean).map(String))];
   if (!ids0.length) throw new HttpError(400, 'Thiếu page_id', 'no_page');
@@ -369,7 +373,7 @@ async function createOne(env, user, a, request) {
   const out = [];
   for (const pid of ids0) {
     const media = await checkMedia(env, user, pid, a.media_ids, asReel);
-    const body = { page_ids: [pid], message, link: a.link || '', action: a.action === 'draft' ? 'draft' : 'submit', as_reel: asReel };
+    const body = { page_ids: [pid], message, link: a.link || '', action: a.action === 'draft' ? 'draft' : 'submit', as_reel: asReel, ...clipArgs(a) };
     if (at) body.scheduled_at = at;
     if (media) body.media_ids = media;
     const d = await (await content.createContent(inner(request, body), env, user)).json();
@@ -412,6 +416,11 @@ export async function v1UploadMedia(request, env, user) {
 // ---------- MCP (Streamable HTTP, không giữ phiên) ----------
 const S = (props, req = []) => ({ type: 'object', properties: props, required: req });
 const PAGE = { type: 'string', description: 'id Fanpage (lấy từ list_pages)' };
+const CLIP_PROPS = {
+  ai_label: { type: ['boolean', 'null'], description: 'Gắn nhãn AI khi đăng Reels. Không gửi hoặc null = theo Trang (Trang cộng đồng bật sẵn)' },
+  audience: { type: 'string', enum: Object.keys(AUDIENCES), description: `Clip dành cho nhóm khách nào, chỉ dùng nội bộ: ${Object.entries(AUDIENCES).map(([k, v]) => `${k} = ${v}`).join('; ')}` },
+  provinces: { type: 'array', items: { type: 'string' }, maxItems: MAX_PROVINCES, description: 'Tỉnh, thành được nhắc trong clip (tên theo 34 tỉnh, thành mới, ví dụ Đắk Lắk); tỉnh đầu tiên gắn làm vị trí trên Facebook nếu đã có mã địa điểm' },
+};
 export const MCP_TOOLS = [
   { name: 'list_pages', description: 'Danh sách Fanpage mã API được dùng.', inputSchema: S({}), annotations: { readOnlyHint: true } },
   { name: 'list_posts', description: 'Danh sách bài (nháp, chờ duyệt, hẹn giờ, đã đăng...) của một hoặc mọi Fanpage, mới nhất trước.', inputSchema: S({ page_id: PAGE, status: { type: 'string', enum: STATUSES }, limit: { type: 'integer', minimum: 1, maximum: 100 }, offset: { type: 'integer', minimum: 0 } }), annotations: { readOnlyHint: true } },
@@ -421,9 +430,9 @@ export const MCP_TOOLS = [
   { name: 'suggest_times', description: 'Gợi ý giờ đăng còn trống của Fanpage (theo giờ gợi ý của Trang, tránh trùng bài đã có).', inputSchema: S({ page_id: PAGE, days: { type: 'integer', minimum: 1, maximum: 14 }, n: { type: 'integer', minimum: 1, maximum: 10 } }, ['page_id']), annotations: { readOnlyHint: true } },
   { name: 'list_media', description: 'Ảnh, clip trong Kho của Fanpage (id dùng cho media_ids khi tạo bài).', inputSchema: S({ page_id: PAGE, kind: { type: 'string', enum: ['image', 'video'] }, limit: { type: 'integer', minimum: 1, maximum: 100 } }, ['page_id']), annotations: { readOnlyHint: true } },
   { name: 'import_media', description: 'Nhập ảnh hoặc clip MP4/MOV từ địa chỉ https công khai vào Kho của Fanpage (clip tối đa 300 MB). File trên máy thì dùng REST POST /api/v1/media hoặc tiện ích Cowork (fb_upload_file). Trả về media.id.', inputSchema: S({ page_id: PAGE, url: { type: 'string' }, name: { type: 'string' }, note: { type: 'string' } }, ['page_id', 'url']), annotations: { readOnlyHint: false, destructiveHint: false } },
-  { name: 'create_post', description: 'Tạo bài CHỜ DUYỆT (mặc định) hoặc nháp, kèm ảnh/clip đã tải vào Kho, đăng dạng Reels và giờ hẹn. Không bao giờ đăng ngay: nhân sự duyệt trên FarmBase Social, Facebook tự đăng đúng giờ.', inputSchema: S({ page_id: PAGE, message: { type: 'string', description: 'Nội dung bài (chú thích của clip)' }, media_ids: { type: 'array', items: { type: 'integer' }, description: 'id ảnh (tối đa 10) hoặc đúng 1 clip' }, as_reel: { type: 'boolean', description: 'Đăng clip dạng Reels (clip dọc 9:16, 3 đến 90 giây)' }, scheduled_at: { description: 'Giờ muốn đăng: Unix giây hoặc chuỗi 2026-12-12T19:30 (không ghi múi giờ = giờ Việt Nam); cách hiện tại ít nhất 15 phút. Dùng suggest_times để chọn giờ trống.' }, link: { type: 'string' }, action: { type: 'string', enum: ['submit', 'draft'], description: 'submit = gửi duyệt (mặc định), draft = lưu nháp' } }, ['page_id', 'message']), annotations: { readOnlyHint: false, destructiveHint: false } },
-  { name: 'create_posts', description: 'Tạo nhiều bài một lần (tối đa 20), mỗi phần tử giống create_post. Bài lỗi không chặn bài khác; kết quả báo từng bài.', inputSchema: S({ posts: { type: 'array', maxItems: 20, items: { type: 'object', properties: { page_id: PAGE, message: { type: 'string' }, media_ids: { type: 'array', items: { type: 'integer' } }, as_reel: { type: 'boolean' }, scheduled_at: {}, link: { type: 'string' }, action: { type: 'string', enum: ['submit', 'draft'] } }, required: ['page_id', 'message'] } } }, ['posts']), annotations: { readOnlyHint: false, destructiveHint: false } },
-  { name: 'update_post', description: 'Sửa nội dung, clip, giờ hẹn, Reels của bài nháp/chờ duyệt/bị từ chối do chính mã tạo. Chỉ gửi trường cần đổi.', inputSchema: S({ id: { type: 'integer' }, message: { type: 'string' }, media_ids: { type: 'array', items: { type: 'integer' } }, as_reel: { type: 'boolean' }, scheduled_at: { description: 'Giờ muốn đăng: Unix giây hoặc chuỗi 2026-12-12T19:30 (không ghi múi giờ = giờ Việt Nam); cách hiện tại ít nhất 15 phút. Dùng suggest_times để chọn giờ trống.' }, link: { type: 'string' } }, ['id']), annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true } },
+  { name: 'create_post', description: 'Tạo bài CHỜ DUYỆT (mặc định) hoặc nháp, kèm ảnh/clip đã tải vào Kho, đăng dạng Reels và giờ hẹn. Không bao giờ đăng ngay: nhân sự duyệt trên FarmBase Social, Facebook tự đăng đúng giờ.', inputSchema: S({ page_id: PAGE, message: { type: 'string', description: 'Nội dung bài (chú thích của clip)' }, media_ids: { type: 'array', items: { type: 'integer' }, description: 'id ảnh (tối đa 10) hoặc đúng 1 clip' }, as_reel: { type: 'boolean', description: 'Đăng clip dạng Reels (clip dọc 9:16, 3 đến 90 giây)' }, scheduled_at: { description: 'Giờ muốn đăng: Unix giây hoặc chuỗi 2026-12-12T19:30 (không ghi múi giờ = giờ Việt Nam); cách hiện tại ít nhất 15 phút. Dùng suggest_times để chọn giờ trống.' }, ...CLIP_PROPS, link: { type: 'string' }, action: { type: 'string', enum: ['submit', 'draft'], description: 'submit = gửi duyệt (mặc định), draft = lưu nháp' } }, ['page_id', 'message']), annotations: { readOnlyHint: false, destructiveHint: false } },
+  { name: 'create_posts', description: 'Tạo nhiều bài một lần (tối đa 20), mỗi phần tử giống create_post. Bài lỗi không chặn bài khác; kết quả báo từng bài.', inputSchema: S({ posts: { type: 'array', maxItems: 20, items: { type: 'object', properties: { page_id: PAGE, message: { type: 'string' }, media_ids: { type: 'array', items: { type: 'integer' } }, as_reel: { type: 'boolean' }, scheduled_at: {}, ...CLIP_PROPS, link: { type: 'string' }, action: { type: 'string', enum: ['submit', 'draft'] } }, required: ['page_id', 'message'] } } }, ['posts']), annotations: { readOnlyHint: false, destructiveHint: false } },
+  { name: 'update_post', description: 'Sửa nội dung, clip, giờ hẹn, Reels của bài nháp/chờ duyệt/bị từ chối do chính mã tạo. Chỉ gửi trường cần đổi.', inputSchema: S({ id: { type: 'integer' }, message: { type: 'string' }, media_ids: { type: 'array', items: { type: 'integer' } }, as_reel: { type: 'boolean' }, scheduled_at: { description: 'Giờ muốn đăng: Unix giây hoặc chuỗi 2026-12-12T19:30 (không ghi múi giờ = giờ Việt Nam); cách hiện tại ít nhất 15 phút. Dùng suggest_times để chọn giờ trống.' }, ...CLIP_PROPS, link: { type: 'string' } }, ['id']), annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true } },
   { name: 'submit_post', description: 'Gửi duyệt bài nháp (hoặc bài bị từ chối đã sửa) do chính mã tạo.', inputSchema: S({ id: { type: 'integer' } }, ['id']), annotations: { readOnlyHint: false, destructiveHint: false } },
   { name: 'list_conversations', description: 'Hộp thư: cuộc trò chuyện tin nhắn Messenger và bình luận của Fanpage, mới nhất trước. Cần mã bật quyền tin nhắn.', inputSchema: S({ page_id: PAGE, kind: { type: 'string', enum: ['message', 'comment'] }, unread: { type: 'boolean' }, since: { type: 'integer', description: 'Chỉ cuộc trò chuyện có hoạt động từ thời điểm này (Unix giây)' }, limit: { type: 'integer', minimum: 1, maximum: 100 } }), annotations: { readOnlyHint: true } },
   { name: 'get_conversation', description: 'Xem một cuộc trò chuyện và tin nhắn (cũ trước). after_id: chỉ lấy tin mới hơn id này. Cần mã bật quyền tin nhắn.', inputSchema: S({ id: { type: 'integer' }, after_id: { type: 'integer' }, limit: { type: 'integer', minimum: 1, maximum: 200 } }, ['id']), annotations: { readOnlyHint: true } },

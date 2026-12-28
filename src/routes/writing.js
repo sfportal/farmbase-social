@@ -3,6 +3,7 @@ import { HttpError, json, readJson, now } from '../lib/http.js';
 import { requireRole, allowedPageIds } from '../lib/auth.js';
 import { generate, PROVIDER_LABELS } from '../lib/ai.js';
 import { audit } from '../lib/audit.js';
+import { styleNote } from '../lib/audience.js';
 
 const MAX_RULES = 8000;
 export const LENGTHS = { ngan: 'ngắn, khoảng 40 đến 70 từ', vua: 'vừa phải, khoảng 80 đến 150 từ', dai: 'dài, khoảng 180 đến 300 từ' };
@@ -154,7 +155,8 @@ export async function listStyles(request, env, user) {
   return json({ global: { contact: r.contact, hashtags: r.hashtags }, pages: pages.map((p) => ({ id: p.id, name: p.name, style: styles[p.id] || {} })), can_edit: user.role === 'owner' || user.role === 'manager' });
 }
 
-// PUT /api/styles/:pageId { cta, hotline, website, hashtags, note }
+// PUT /api/styles/:pageId { cta, hotline, website, hashtags, note, community }
+// community: Trang cộng đồng, không gắn lời kêu gọi, hotline, website vào cuối bài; bật sẵn nhãn AI; cảnh báo tên công ty, giá, số điện thoại.
 export async function saveStyle(request, env, user, pageId) {
   requireRole(user, 'owner', 'manager');
   if (!(await allowedPageIds(env, user)).includes(String(pageId))) throw new HttpError(404, 'Không tìm thấy Fanpage', 'not_found');
@@ -162,6 +164,7 @@ export async function saveStyle(request, env, user, pageId) {
   const style = {};
   for (const [k, max] of Object.entries(STYLE_FIELDS)) style[k] = typeof body[k] === 'string' ? body[k].trim().slice(0, max) : '';
   style.hashtags = parseTags(style.hashtags).join(' ');
+  if (body.community === undefined) { if ((await getPageStyles(env, [String(pageId)]))[pageId]?.community) style.community = 1; } else if (body.community) style.community = 1;
   if (style.website && !/^https?:\/\//i.test(style.website)) style.website = `https://${style.website}`;
   const t = now();
   await env.DB.prepare("INSERT INTO social_settings (key, value, updated_by, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = excluded.updated_at")
@@ -181,7 +184,7 @@ export async function aiAdapt(request, env, user) {
   const page = await env.DB.prepare('SELECT name FROM social_pages WHERE id = ?').bind(pageId).first();
   const style = (await getPageStyles(env, [pageId]))[pageId] || {};
   const st = await getRules(env);
-  const prompt = `Chỉnh bài dưới đây cho phù hợp với Fanpage "${page.name}"${style.note ? `, theo lưu ý riêng của Trang: ${style.note}` : ''}. Giữ nguyên ý và thông tin, không thêm số liệu mới, độ dài tương đương. Không viết phần liên hệ, hotline, website, hashtag (hệ thống tự thêm).\n\nBài gốc:\n${text}`;
+  const prompt = `Chỉnh bài dưới đây cho phù hợp với Fanpage "${page.name}"${styleNote(style) ? `, theo lưu ý riêng của Trang: ${styleNote(style)}` : ''}. Giữ nguyên ý và thông tin, không thêm số liệu mới, độ dài tương đương. Không viết phần liên hệ, hotline, website, hashtag (hệ thống tự thêm).\n\nBài gốc:\n${text}`;
   const { text: out, provider } = await generate(env, { system: systemPrompt(st.value, [page.name], { bodyOnly: true }), prompt, maxTokens: 1200 });
   const src = text.match(/^\s*Nguồn:\s*(\S+)\s*$/im);
   const res = enforceStyle(tidy(provider === 'fake' ? `${out} [${page.name}]` : out), { rules: st.value, strip: true, source: src ? src[1] : '' });
@@ -227,16 +230,21 @@ export async function aiWrite(request, env, user) {
 
   let pageNames = [];
   let note = '';
+  let community = false;
   if (Array.isArray(body.page_ids) && body.page_ids.length) {
     const allowed = await allowedPageIds(env, user);
     const ids = body.page_ids.map(String).filter((p) => allowed.includes(p)).slice(0, 20);
     if (ids.length) {
       const { results } = await env.DB.prepare(`SELECT name FROM social_pages WHERE id IN (${ids.map(() => '?').join(',')})`).bind(...ids).all();
       pageNames = results.map((r) => r.name);
-      if (ids.length === 1) note = (await getPageStyles(env, ids))[ids[0]]?.note || '';
+      const styles = await getPageStyles(env, ids);
+      community = ids.every((p) => styles[p]?.community);
+      if (ids.length === 1) note = styleNote(styles[ids[0]]);
+      else if (community) note = styleNote({ community: 1 });
     }
   }
   const st = await getRules(env);
+  if (community) { st.contact = ''; st.hashtags = ''; }
   const rules = st.value;
   const task = current
     ? `Viết lại bài dưới đây cho hay hơn, độ dài ${length}.${brief ? `\nYêu cầu thêm: ${brief}` : ''}\n\nBài hiện tại:\n${current}`

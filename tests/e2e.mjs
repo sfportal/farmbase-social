@@ -48,6 +48,7 @@ const fakeGraph = createServer(async (req, res) => {
     fbSeq++;
     if (w[2] === 'subscribed_apps') return res.end('{"success":true}');
     if (w[2] === 'comments') return res.end(JSON.stringify({ id: `reply${fbSeq}` }));
+    if (w[2] === 'video_reels' && params.place === '99999') { res.statusCode = 400; return res.end('{"error":{"message":"(#100) Param place must be a valid place ID","code":100}}'); }
     if (w[2] === 'video_reels') return res.end(JSON.stringify(params.upload_phase === 'start' ? { video_id: `reel${fbSeq}`, upload_url: `https://rupload.facebook.com/video-upload/v27.0/reel${fbSeq}` } : { success: true }));
     if (w[2] === 'messages') {
       const rc = JSON.parse(params.recipient);
@@ -119,6 +120,10 @@ const fakeGraph = createServer(async (req, res) => {
     { id: '1', created_time: fakePost(rl[1], 1).created_time, description: 'trùng', likes: { summary: { total_count: 99 } }, comments: { summary: { total_count: 0 } } },
   ] }));
   if (/^\/v[\d.]+\/9901\/video_insights$/.test(u.pathname)) return res.end(JSON.stringify({ data: [{ name: 'blue_reels_play_count', period: 'lifetime', values: [{ value: 500 }] }] }));
+  // Số liệu clip của trang Nhóm khách: 4 chỉ số trong một lượt gọi.
+  if (/^\/v[\d.]+\/reel\d+\/video_insights$/.test(u.pathname)) return res.end(JSON.stringify({ data: [
+    { name: 'blue_reels_play_count', values: [{ value: 1200 }] }, { name: 'post_video_avg_time_watched', values: [{ value: 8500 }] },
+    { name: 'post_video_social_actions', values: [{ value: { COMMENT: 4, SHARE: 6 } }] }, { name: 'post_video_followers', values: [{ value: 3 }] }].filter((m) => (u.searchParams.get('metric') || '').split(',').includes(m.name)) }));
   const pvw = u.pathname.match(/^\/v[\d.]+\/(\d+)_(\d+)\/insights$/);
   if (pvw) {
     if (u.searchParams.get('metric') !== 'post_media_view') { res.statusCode = 400; return res.end('{"error":{"message":"(#100) invalid metric","code":100}}'); }
@@ -138,8 +143,8 @@ const fakeGraph = createServer(async (req, res) => {
   // Website giả có RSS (để thử mục Nguồn nội dung) và video của Trang.
   if (u.pathname === '/site') { res.setHeader('content-type', 'text/html; charset=utf-8'); return res.end('<html><head><title>Tin Nông Nghiệp Thử</title><link rel="alternate" type="application/rss+xml" href="/feed.xml"></head><body>Trang chủ</body></html>'); }
   if (u.pathname === '/feed.xml') { res.setHeader('content-type', 'application/rss+xml'); return res.end(`<?xml version="1.0"?><rss version="2.0"><channel><title>Tin Nông Nghiệp Thử</title>
-    <item><title>Kỹ thuật bón phân sầu riêng mùa mưa</title><link>http://localhost:8791/bai/1</link><pubDate>Thu, 19 Nov 2026 08:00:00 +0700</pubDate><description><![CDATA[<img src="${BASE}/icons/icon.svg"><p>Bà con cần chia nhỏ lượng phân &amp; bón theo tán.</p>]]></description></item>
-    <item><title>Giá cà phê tuần này</title><link>http://localhost:8791/bai/2</link><pubDate>Wed, 18 Nov 2026 08:00:00 +0700</pubDate><description>Giá cà phê tăng nhẹ.</description></item></channel></rss>`); }
+    <item><title>Kỹ thuật bón phân sầu riêng mùa mưa</title><link>http://localhost:8791/bai/1</link><pubDate>${new Date(Date.now() - 2 * 86400e3).toUTCString()}</pubDate><description><![CDATA[<img src="${BASE}/icons/icon.svg"><p>Bà con cần chia nhỏ lượng phân &amp; bón theo tán.</p>]]></description></item>
+    <item><title>Giá cà phê tuần này</title><link>http://localhost:8791/bai/2</link><pubDate>${new Date(Date.now() - 3 * 86400e3).toUTCString()}</pubDate><description>Giá cà phê tăng nhẹ.</description></item></channel></rss>`); }
   if (u.pathname === '/youtube/v3/search') {
     res.setHeader('content-type', 'application/json');
     if (u.searchParams.get('key') !== 'khoa-thu') { res.statusCode = 403; return res.end(JSON.stringify({ error: { errors: [{ reason: 'forbidden' }] } })); }
@@ -559,6 +564,64 @@ assert.equal(graphWrites[2].params.upload_phase, 'finish');
 assert.equal(graphWrites[2].params.video_state, 'PUBLISHED');
 assert.equal(graphWrites[2].params.description, 'Cây nhà tui biết nói đó');
 assert.equal(r.data.item.fb_post_id, graphWrites[2].params.video_id);
+assert.equal(graphWrites[2].params.is_ai_generated, undefined, 'Trang thường không tự gắn nhãn AI');
+// Trang cộng đồng: không gắn liên hệ, nhãn AI bật sẵn, clip phải chọn nhóm khách, vị trí theo tỉnh đầu tiên
+r = await viewer.req('/api/styles/222', { method: 'PUT', body: { community: true } });
+assert.equal(r.status, 403, 'biên tập không đổi được thiết lập Trang');
+r = await owner.req('/api/styles/222', { method: 'PUT', body: { cta: 'Gọi ngay', hotline: 'Hotline 0900 000 000', hashtags: '#NhaVuon', community: true } });
+assert.equal(r.data.style.community, 1);
+r = await owner.req('/api/styles/222', { method: 'PUT', body: { hashtags: '#NhaVuon' } });
+assert.equal(r.data.style.community, 1, 'không gửi cờ thì giữ Trang cộng đồng');
+r = await viewer.req('/api/content/check', { method: 'POST', body: { texts: { 222: 'FarmBase bán 50.000đ, gọi 0912 345 678', 111: 'FarmBase' } } });
+assert.deepEqual(Object.keys(r.data.warnings), ['222'], 'chỉ kiểm tra Trang được giao và là Trang cộng đồng');
+assert.deepEqual(r.data.warnings['222'], ['tên FarmBase', 'số điện thoại', 'giá tiền']);
+r = await viewer.req('/api/places', { method: 'PUT', body: { province: 'Đắk Lắk', value: '12345678' } });
+assert.equal(r.status, 403);
+r = await owner.req('/api/places', { method: 'PUT', body: { province: 'Đắk Lắk', value: 'https://www.facebook.com/pages/Dak-Lak/12345678' } });
+assert.equal(r.data.places['Đắk Lắk'], '12345678', JSON.stringify(r.data));
+r = await owner.req('/api/places', { method: 'PUT', body: { province: 'Gia Lai', value: 'https://example.com/12345678' } });
+assert.equal(r.status, 400);
+r = await viewer.req('/api/content', { method: 'POST', body: { page_ids: ['222'], message: 'Clip chưa chọn nhóm', media_ids: [vid.id], as_reel: true, action: 'submit' } });
+assert.deepEqual([r.status, r.data.code], [400, 'need_audience']);
+r = await owner.req('/api/content', { method: 'POST', body: { page_ids: ['222'], message: 'x', media_ids: [vid.id], as_reel: true, audience: 'sai', action: 'draft' } });
+assert.equal(r.status, 400);
+r = await owner.req('/api/content', { method: 'POST', body: { page_ids: ['222'], message: 'x', media_ids: [vid.id], provinces: ['Buôn Hồ'], action: 'draft' } });
+assert.equal(r.status, 400, 'chỉ nhận 34 tỉnh, thành');
+// Bài nháp chưa có nhóm: chọn nhóm ngay ở bước duyệt
+r = await owner.req('/api/content', { method: 'POST', body: { page_ids: ['222'], message: 'HTX gom hàng ra sao?', media_ids: [vid.id], as_reel: true, provinces: ['Đắk Lắk', 'Gia Lai'], action: 'draft' } });
+const clipId = r.data.items[0].id;
+assert.deepEqual([r.data.items[0].ai_label, r.data.items[0].community, r.data.items[0].provinces.length], [true, true, 2]);
+r = await owner.req(`/api/content/${clipId}/approve`, { method: 'POST', body: {} });
+assert.equal(r.data.code, 'need_audience');
+graphWrites.length = 0;
+r = await owner.req(`/api/content/${clipId}/approve`, { method: 'POST', body: { audience: 'htx' } });
+assert.equal(r.data.item.status, 'published', JSON.stringify(r.data));
+assert.deepEqual([graphWrites[2].params.is_ai_generated, graphWrites[2].params.place], ['true', '12345678']);
+assert.ok(!JSON.stringify(graphWrites).includes('htx'), 'nhóm khách không gửi lên Facebook');
+// Tắt nhãn AI cho riêng một bài; mã địa điểm hỏng thì vẫn đăng, chỉ bỏ vị trí
+await owner.req('/api/places', { method: 'PUT', body: { province: 'Gia Lai', value: '99999' } });
+graphWrites.length = 0;
+r = await owner.req('/api/content', { method: 'POST', body: { page_ids: ['222'], message: 'Clip quay thật', media_ids: [vid.id], as_reel: true, audience: 'thu_mua', provinces: ['Gia Lai'], ai_label: false, action: 'publish' } });
+assert.equal(r.data.items[0].status, 'published', JSON.stringify(r.data));
+assert.deepEqual([graphWrites[2].params.place, graphWrites[3].params.place, graphWrites[3].params.is_ai_generated], ['99999', undefined, undefined]);
+// Báo cáo theo nhóm khách, đọc số liệu Facebook, đổi nhóm sau khi đăng
+r = await viewer.req('/api/audiences?days=90');
+assert.equal(r.data.clips.length, 3, 'gồm cả Reels đăng trước khi có nhóm');
+assert.equal(r.data.stale, 3);
+r = await viewer.req('/api/audiences/refresh?days=90', { method: 'POST', body: {} });
+assert.deepEqual(r.data, { done: 3, left: 0 });
+r = await viewer.req('/api/audiences?days=90');
+const gHtx = r.data.groups.find((g) => g.key === 'htx');
+assert.deepEqual([gHtx.clips, gHtx.views, gHtx.avg_ms, gHtx.shares, gHtx.follows, r.data.stale], [1, 1200, 8500, 6, 3, 0]);
+assert.equal(r.data.provinces.find((p) => p.name === 'Gia Lai').clips, 2);
+r = await viewer.req('/api/audiences?page_id=111');
+assert.equal(r.status, 404, 'không xem được Trang không được giao');
+r = await viewer.req(`/api/content/${clipId}/clip`, { method: 'PATCH', body: { audience: 'vat_tu' } });
+assert.equal(r.status, 403, 'biên tập chỉ gắn nhãn bài của mình');
+r = await owner.req(`/api/content/${clipId}/clip`, { method: 'PATCH', body: { audience: 'vat_tu' } });
+assert.deepEqual([r.data.audience, r.data.provinces.length], ['vat_tu', 2], 'đổi nhóm vẫn giữ tỉnh');
+await owner.req('/api/styles/222', { method: 'PUT', body: { community: false } });
+step('Trang cộng đồng: cảnh báo, nhãn AI, vị trí theo tỉnh, nhóm khách bắt buộc, báo cáo theo nhóm, đúng quyền');
 // Mã Trang hỏng: bài chuyển sang lỗi, có lý do
 const badEnc = await encryptSecret('ma-sai', KEY);
 sql(`INSERT INTO social_pages (id, name, status, access_token_enc, connected_at, updated_at) VALUES ('333','Fanpage Lỗi','active','${badEnc}',0,0);`);
@@ -1770,7 +1833,9 @@ step('lịch đăng: gửi duyệt, từ chối, duyệt đăng ảnh, chọn Tr
   assert.ok(base.ad_library_url.includes('view_all_page_id=61596268044776') && base.ad_library_url.includes('country=VN'));
   const qc = r.data.competitors.find((c) => c.name === 'Qcert');
   assert.ok(qc.ad_library_url.includes('q=Qcert'), 'chưa có mã Trang thì tìm theo từ khóa');
-  assert.ok(r.data.items.some((i) => i.url === 'https://www.facebook.com/ads/library/?id=1131153172655563'), 'có quảng cáo ghi nhận 24/11');
+  // Mẫu ghi nhận ngày cố định 24/11/2026: xem 365 ngày để kiểm thử không hỏng khi quá 30 ngày.
+  const old = await owner.req('/api/competitors?days=365');
+  assert.ok(old.data.items.some((i) => i.url === 'https://www.facebook.com/ads/library/?id=1131153172655563'), 'có quảng cáo ghi nhận 24/11');
   r = await viewer.req('/api/competitors', { method: 'POST', body: { name: 'Đối thủ thử' } });
   assert.equal(r.status, 403, 'biên tập không thêm đối thủ');
   r = await owner.req('/api/competitors', { method: 'POST', body: { name: 'Đối thủ thử', kind: 'Phần mềm', fb_url: 'https://www.facebook.com/profile.php?id=100012345678', website: 'http://localhost:8791/site', keywords: 'Đối thủ thử' } });
@@ -1882,9 +1947,9 @@ for (const [label, viewport] of [['may-tinh', { width: 1366, height: 860 }], ['d
   await page.fill('#password', NEW_ADMIN_PW);
   await page.click('button.btn');
   await page.waitForSelector('.stat');
-  for (const route of ['tong-quan', 'hop-thu', 'lich-dang', 'quy-dinh', 'fanpage', 'bai-dang', 'bao-cao', 'quang-cao', 'nguon-noi-dung', 'video-tham-khao', 'doi-thu', 'chu-de', 'tro-ly', 'kho-media', 'anh-thanh-prompt', 'yeu-cau-thiet-ke', 'kenh-ve-tinh', 'lich-ve-tinh', 'nhan-vien', 'nhat-ky', 'ket-noi-api', 'tai-khoan']) {
+  for (const route of ['tong-quan', 'hop-thu', 'lich-dang', 'quy-dinh', 'fanpage', 'bai-dang', 'bao-cao', 'quang-cao', 'nguon-noi-dung', 'video-tham-khao', 'doi-thu', 'chu-de', 'tro-ly', 'kho-media', 'nhom-khach', 'anh-thanh-prompt', 'yeu-cau-thiet-ke', 'kenh-ve-tinh', 'lich-ve-tinh', 'nhan-vien', 'nhat-ky', 'ket-noi-api', 'tai-khoan']) {
     await page.goto(`${BASE}/#/${route}`);
-    await page.waitForTimeout(['bai-dang', 'lich-dang', 'quang-cao', 'bao-cao', 'nguon-noi-dung', 'video-tham-khao', 'doi-thu', 'chu-de', 'tro-ly', 'kho-media', 'yeu-cau-thiet-ke', 'kenh-ve-tinh', 'lich-ve-tinh'].includes(route) ? 1200 : 500);
+    await page.waitForTimeout(['bai-dang', 'lich-dang', 'quang-cao', 'bao-cao', 'nguon-noi-dung', 'video-tham-khao', 'doi-thu', 'chu-de', 'tro-ly', 'kho-media', 'nhom-khach', 'yeu-cau-thiet-ke', 'kenh-ve-tinh', 'lich-ve-tinh'].includes(route) ? 1200 : 500);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     assert.ok(overflow <= 1, `${label} ${route}: tràn ngang ${overflow}px`);
     await page.screenshot({ path: `test-output/${label}-${route}.png`, fullPage: true });

@@ -5,6 +5,8 @@ import { HttpError, json, readJson, now } from '../lib/http.js';
 import { requireRole, allowedPageIds } from '../lib/auth.js';
 import { audit } from '../lib/audit.js';
 import { graphBase, graph } from './facebook.js';
+import { AUDIENCES, aiLabelOn, clipFields, communityWarnings, jsonOr } from '../lib/audience.js';
+import { getPlaces } from './audience.js';
 import { mediaEnabled, mediaUrl, shapeMedia, loadMediaList, cleanMediaIds } from './media.js';
 
 const MIN_SCHEDULE = 10 * 60;        // Facebook chỉ nhận hẹn giờ cách hiện tại ít nhất 10 phút
@@ -38,7 +40,7 @@ function cleanFields(body, t, hasMedia = false) {
   return { message, link, image_url, scheduled_at };
 }
 
-const SELECT = `SELECT c.*, p.name AS page_name, p.picture_url AS page_picture,
+const SELECT = `SELECT c.*, (SELECT value FROM social_settings WHERE key = 'page_style:' || c.page_id) AS page_style, p.name AS page_name, p.picture_url AS page_picture,
     cu.name AS created_by_name, cu.email AS created_by_email, au.name AS approved_by_name
   FROM social_content c JOIN social_pages p ON p.id = c.page_id
   LEFT JOIN social_users cu ON cu.id = c.created_by LEFT JOIN social_users au ON au.id = c.approved_by`;
@@ -46,6 +48,7 @@ const SELECT = `SELECT c.*, p.name AS page_name, p.picture_url AS page_picture,
 function shape(row, t) {
   // Bài hẹn giờ trên Facebook: quá giờ hẹn thì Facebook đã tự đăng.
   const live = row.status === 'scheduled' && row.scheduled_at && row.scheduled_at <= t;
+  const style = jsonOr(row.page_style, {});
   return {
     id: row.id, page_id: row.page_id, page_name: row.page_name, page_picture: row.page_picture,
     message: row.message, link: row.link, image_url: row.image_url, scheduled_at: row.scheduled_at,
@@ -54,6 +57,8 @@ function shape(row, t) {
     fb_post_id: row.fb_post_id, reject_reason: row.reject_reason, last_error: row.last_error,
     created_by: row.created_by, created_by_name: row.created_by_name || row.created_by_email,
     approved_by_name: row.approved_by_name, created_at: row.created_at, updated_at: row.updated_at,
+    ai_label: aiLabelOn(row, style), audience: row.audience || null, audience_label: AUDIENCES[row.audience] || null, provinces: jsonOr(row.provinces, []),
+    community: !!style.community, warnings: style.community ? communityWarnings(`${row.message} ${row.link || ''}`) : [],
     as_reel: !!row.as_reel, topic_id: row.topic_id || null, ai: row.ai_meta ? (() => { try { return JSON.parse(row.ai_meta); } catch { return null; } })() : null,
   };
 }
@@ -78,6 +83,13 @@ async function loadItem(env, user, id) {
   if (!row || !ids.includes(row.page_id)) throw new HttpError(404, 'Không tìm thấy bài', 'not_found');
   await attachMedia(env, [row]);
   return row;
+}
+
+// Trang cộng đồng: clip phải chọn nhóm khách trước khi gửi duyệt, đăng. Bài tạo qua mã API được bổ sung ở bước duyệt.
+const hasVideo = (row) => (row._media || []).some((m) => m.kind === 'video');
+function needAudience(row) {
+  if (row.audience || !hasVideo(row) || !jsonOr(row.page_style, {}).community) return;
+  throw new HttpError(400, `Trang "${row.page_name}" là Trang cộng đồng: vui lòng chọn "Clip này dành cho ai" trước`, 'need_audience');
 }
 
 function canEdit(user, row) {
@@ -238,15 +250,21 @@ export async function createContent(request, env, user) {
   if (pageIds.length > 20) throw new HttpError(400, 'Mỗi lần tối đa 20 Fanpage', 'too_many');
   if (pageIds.some((p) => !allowed.includes(p))) throw new HttpError(400, 'Có Fanpage không được giao cho Quý khách', 'bad_page');
 
+  const clip = clipFields(body);
+  if (action !== 'draft' && !user.api_key && mediaIds && !clip.audience) {
+    const rows = [];
+    for (const p of pageIds) rows.push({ page_id: p, media_ids: mediaIds, ...(await env.DB.prepare("SELECT p.name AS page_name, s.value AS page_style FROM social_pages p LEFT JOIN social_settings s ON s.key = 'page_style:' || p.id WHERE p.id = ?").bind(p).first()) });
+    (await attachMedia(env, rows)).forEach(needAudience);
+  }
   const status = action === 'submit' ? 'pending' : 'draft';
   const am = cleanAiMedia(body.ai_media);
   const aiMeta = am ? JSON.stringify(am) : null;
   const created = [];
   for (const pageId of pageIds) {
     const r = await env.DB.prepare(
-      `INSERT INTO social_content (page_id, message, link, image_url, media_ids, scheduled_at, status, created_by, created_at, updated_at, ai_meta, as_reel)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`
-    ).bind(pageId, msgFor(pageId), f.link, f.image_url, mediaIds, f.scheduled_at, status, user.id, t, t, aiMeta, body.as_reel ? 1 : 0).first();
+      `INSERT INTO social_content (page_id, message, link, image_url, media_ids, scheduled_at, status, created_by, created_at, updated_at, ai_meta, as_reel, ai_label, audience, provinces)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`
+    ).bind(pageId, msgFor(pageId), f.link, f.image_url, mediaIds, f.scheduled_at, status, user.id, t, t, aiMeta, body.as_reel ? 1 : 0, clip.ai_label, clip.audience, clip.provinces).first();
     created.push(r.id);
   }
   await audit(env, request, user.id, action === 'submit' ? 'post_submitted' : 'post_created', snippet(f.message), { ids: created, pages: pageIds });
@@ -281,9 +299,10 @@ export async function updateContent(request, env, user, id) {
   const f = cleanFields(body, t, !!mediaIds);
   // Biên tập viên sửa bài đang chờ duyệt hoặc bị từ chối: quay về nháp để gửi duyệt lại.
   const status = isManager(user) ? row.status : 'draft';
+  const clip = clipFields(body, row);
   await env.DB.prepare(
-    'UPDATE social_content SET message = ?, link = ?, image_url = ?, media_ids = ?, scheduled_at = ?, status = ?, as_reel = ?, reject_reason = NULL, updated_at = ? WHERE id = ?'
-  ).bind(f.message, f.link, f.image_url, mediaIds, f.scheduled_at, status, reelFlag(body, row), t, row.id).run();
+    'UPDATE social_content SET message = ?, link = ?, image_url = ?, media_ids = ?, scheduled_at = ?, status = ?, as_reel = ?, ai_label = ?, audience = ?, provinces = ?, reject_reason = NULL, updated_at = ? WHERE id = ?'
+  ).bind(f.message, f.link, f.image_url, mediaIds, f.scheduled_at, status, reelFlag(body, row), clip.ai_label, clip.audience, clip.provinces, t, row.id).run();
   await saveAiMedia(env, row, body.ai_media);
   await audit(env, request, user.id, 'post_updated', snippet(f.message), { id: row.id });
   return json({ item: shape(await loadItem(env, user, row.id), t) });
@@ -301,7 +320,9 @@ async function updateScheduled(request, env, user, row) {
   if (!f.scheduled_at || f.scheduled_at < t + MIN_SCHEDULE) {
     throw new HttpError(400, 'Bài hẹn giờ cần giờ đăng cách hiện tại ít nhất 10 phút. Muốn đăng ngay, bấm Hủy lịch rồi Duyệt và đăng.', 'bad_time');
   }
-  const next = { ...row, message: f.message, link: f.link, image_url: f.image_url, media_ids: mediaIds, scheduled_at: f.scheduled_at, as_reel: reelFlag(body, row) };
+  const next = { ...row, message: f.message, link: f.link, image_url: f.image_url, media_ids: mediaIds, scheduled_at: f.scheduled_at, as_reel: reelFlag(body, row), ...clipFields(body, row) };
+  await attachMedia(env, [next]);
+  needAudience(next);
   const token = await pageToken(env, row.page_id);
   const data = await sendToFacebook(env, request, next, token, true);
   const newId = data.post_id || data.id;
@@ -312,8 +333,8 @@ async function updateScheduled(request, env, user, row) {
     }
   }
   await env.DB.prepare(
-    'UPDATE social_content SET message = ?, link = ?, image_url = ?, media_ids = ?, scheduled_at = ?, as_reel = ?, fb_post_id = ?, last_error = NULL, updated_at = ? WHERE id = ?'
-  ).bind(f.message, f.link, f.image_url, mediaIds, f.scheduled_at, next.as_reel, newId, t, row.id).run();
+    'UPDATE social_content SET message = ?, link = ?, image_url = ?, media_ids = ?, scheduled_at = ?, as_reel = ?, ai_label = ?, audience = ?, provinces = ?, fb_post_id = ?, last_error = NULL, updated_at = ? WHERE id = ?'
+  ).bind(f.message, f.link, f.image_url, mediaIds, f.scheduled_at, next.as_reel, next.ai_label, next.audience, next.provinces, newId, t, row.id).run();
   await saveAiMedia(env, row, body.ai_media);
   await audit(env, request, user.id, 'post_rescheduled', snippet(f.message), { id: row.id, page: row.page_name, fb_post_id: newId, old_fb_post_id: row.fb_post_id });
   return json({ item: shape(await loadItem(env, user, row.id), t) });
@@ -341,6 +362,7 @@ export async function submitContent(request, env, user, id) {
   const row = await loadItem(env, user, id);
   if (!canEdit(user, row)) throw new HttpError(403, 'Quý khách chỉ gửi duyệt được bài của mình', 'forbidden');
   if (!['draft', 'rejected'].includes(row.status)) throw new HttpError(409, 'Bài này không ở trạng thái nháp', 'bad_status');
+  if (!user.api_key) needAudience(row);
   await env.DB.prepare("UPDATE social_content SET status = 'pending', reject_reason = NULL, updated_at = ? WHERE id = ?").bind(now(), row.id).run();
   await audit(env, request, user.id, 'post_submitted', snippet(row.message), { id: row.id });
   return json({ item: shape(await loadItem(env, user, row.id), now()) });
@@ -383,15 +405,20 @@ export async function approveContent(request, env, user, id) {
   if (body.scheduled_at !== undefined) {
     scheduledAt = cleanFields({ message: row.message, link: row.link, image_url: row.image_url, scheduled_at: body.scheduled_at }, t, true).scheduled_at;
   }
+  const clip = clipFields({ audience: body.audience }, row);
+  for (const p of pageIds) {
+    const pg = await env.DB.prepare("SELECT p.name AS page_name, s.value AS page_style FROM social_pages p LEFT JOIN social_settings s ON s.key = 'page_style:' || p.id WHERE p.id = ?").bind(p).first();
+    needAudience({ ...row, ...clip, ...pg });
+  }
   // Trang đầu tiên dùng chính bài này; mỗi Trang thêm tạo một bản sao rồi đăng cùng lúc.
   const [first, ...extra] = pageIds;
-  await env.DB.prepare('UPDATE social_content SET page_id = ?, scheduled_at = ?, updated_at = ? WHERE id = ?').bind(first, scheduledAt, t, row.id).run();
+  await env.DB.prepare('UPDATE social_content SET page_id = ?, scheduled_at = ?, audience = ?, updated_at = ? WHERE id = ?').bind(first, scheduledAt, clip.audience, t, row.id).run();
   const ids = [row.id];
   for (const pageId of extra) {
     const r = await env.DB.prepare(
-      `INSERT INTO social_content (page_id, message, link, image_url, media_ids, scheduled_at, status, created_by, created_at, updated_at)
-       VALUES (?,?,?,?,?,?,'pending',?,?,?) RETURNING id`
-    ).bind(pageId, row.message, row.link, row.image_url, row.media_ids, scheduledAt, row.created_by, t, t).first();
+      `INSERT INTO social_content (page_id, message, link, image_url, media_ids, scheduled_at, status, created_by, created_at, updated_at, as_reel, ai_label, audience, provinces)
+       VALUES (?,?,?,?,?,?,'pending',?,?,?,?,?,?,?) RETURNING id`
+    ).bind(pageId, row.message, row.link, row.image_url, row.media_ids, scheduledAt, row.created_by, t, t, row.as_reel ? 1 : 0, clip.ai_label, clip.audience, clip.provinces).first();
     ids.push(r.id);
   }
   const items = [];
@@ -502,7 +529,15 @@ async function sendReel(env, row, token, fileUrl, caption, scheduled) {
   const params = { access_token: token, video_id: start.video_id, upload_phase: 'finish', video_state: scheduled ? 'SCHEDULED' : 'PUBLISHED' };
   if (scheduled) params.scheduled_publish_time = String(row.scheduled_at);
   if (caption) params.description = caption;
-  await fbCall(env, 'POST', `${row.page_id}/video_reels`, params);
+  if (aiLabelOn(row, jsonOr(row.page_style, {}))) params.is_ai_generated = 'true';
+  const place = (await getPlaces(env))[jsonOr(row.provinces, [])[0]];
+  if (place) params.place = place;
+  try { await fbCall(env, 'POST', `${row.page_id}/video_reels`, params); } catch (e) {
+    // Mã địa điểm không dùng được thì vẫn đăng clip, chỉ bỏ vị trí; lỗi khác giữ nguyên.
+    if (!place || e.fb?.code !== 100 || !/place/i.test(e.message)) throw e;
+    delete params.place;
+    await fbCall(env, 'POST', `${row.page_id}/video_reels`, params);
+  }
   return { id: start.video_id };
 }
 
