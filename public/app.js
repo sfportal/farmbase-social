@@ -135,7 +135,7 @@ function navItems() {
     { r: 'thu-vien-prompt', href: '/prompt/', label: 'Thư viện prompt', ic: 'lib', sec: 'Nội dung' },
     ...(staff ? [{ r: 'anh-thanh-prompt', label: 'Ảnh, video thành prompt', ic: 'media', sec: 'Nội dung' }] : []),
     ...(me.design_req?.on ? [{ r: 'yeu-cau-thiet-ke', label: 'Yêu cầu thiết kế', ic: 'ai', sec: 'Nội dung' }] : []),
-    ...(staff ? [{ r: 'kenh-ve-tinh', label: 'Các kênh vệ tinh', ic: 'sat', sec: 'Kênh vệ tinh' }, { r: 'lich-ve-tinh', label: 'Lịch video vệ tinh', ic: 'cal', sec: 'Kênh vệ tinh' }] : []),
+    ...(staff ? [{ r: 'kenh-ve-tinh', label: 'Các kênh vệ tinh', ic: 'sat', sec: 'Kênh vệ tinh' }, { r: 'lich-ve-tinh', label: 'Lịch video vệ tinh', ic: 'cal', sec: 'Kênh vệ tinh' }, { r: 'nhom-khach', label: 'Nhóm khách xem clip', ic: 'users', sec: 'Kênh vệ tinh' }] : []),
     { r: 'bai-dang', label: 'Bài đăng', ic: 'post', sec: 'Hiệu quả' },
     { r: 'bao-cao', label: 'Báo cáo', ic: 'report', sec: 'Hiệu quả' },
     ...(staff ? [{ r: 'doi-thu', label: 'Theo dõi đối thủ', ic: 'spy', sec: 'Hiệu quả' }] : []),
@@ -921,6 +921,81 @@ async function viewSatCalendar() {
   document.getElementById('scnow').onclick = () => { satCal.from = ''; viewSatCalendar(); };
 }
 
+// ---------- Nhóm khách xem clip ----------
+const clipState = { page: '', days: 90 };
+const secs = (ms) => (ms === null || ms === undefined ? '–' : `${(ms / 1000).toLocaleString('vi-VN', { maximumFractionDigits: 1 })} giây`);
+const numOr = (n) => (n === null || n === undefined ? '–' : fmtNum(n));
+async function viewAudiences() {
+  layout('nhom-khach', 'Nhóm khách xem clip', 'Clip Reels đăng từ FarmBase Social, xếp theo nhóm khách; lấy danh sách clip để Trang khác tạo tệp người xem khi chạy quảng cáo', '<div class="muted">Đang tải…</div>');
+  const v = document.getElementById('view');
+  const get = () => api(`/api/audiences?days=${clipState.days}${clipState.page ? `&page_id=${encodeURIComponent(clipState.page)}` : ''}`);
+  let d; let o;
+  try { [d, o] = await Promise.all([get(), api('/api/clip-options')]); } catch (e) { if (!e.stale) v.innerHTML = `<div class="alert err">${esc(e.message)}</div>`; return; }
+  const mgr = me.role === 'owner' || me.role === 'manager';
+  v.innerHTML = `<div class="card filters f3">
+      <div><label for="apg">Fanpage</label><select id="apg"><option value="">Mọi Trang cộng đồng</option>${d.pages.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select></div>
+      <div><label for="adays">Khoảng thời gian</label><select id="adays">${[[30, '30 ngày'], [90, '90 ngày'], [365, '365 ngày']].map(([n, l]) => `<option value="${n}">${l} gần nhất</option>`).join('')}</select></div></div>
+    <div id="audst" class="muted small" role="status"></div><div id="audbox"></div>
+    ${mgr ? `<details class="card" id="plc" style="margin-top:16px"><summary><b>Mã địa điểm Facebook của từng tỉnh</b> <span class="muted small">Đã có ${Object.keys(o.places).length}/${o.provinces.length}</span></summary>
+      <p class="muted small">Mỗi tỉnh chỉ cần nhập một lần. Mở trang địa điểm của tỉnh trên Facebook, sao chép liên kết có dãy số ở cuối rồi dán vào đây.</p>
+      <form id="plf" class="row" novalidate><select id="plp" aria-label="Tỉnh, thành">${o.provinces.map((p) => `<option value="${esc(p)}">${esc(p)}${o.places[p] ? ' (đã có mã)' : ''}</option>`).join('')}</select>
+      <input id="plv" class="grow" placeholder="Liên kết hoặc dãy số, để trống là bỏ mã" aria-label="Liên kết hoặc mã địa điểm"><button class="btn sm">Lưu</button></form></details>` : ''}`;
+  const pg = v.querySelector('#apg'); const dy = v.querySelector('#adays');
+  pg.value = clipState.page; dy.value = String(clipState.days);
+  pg.onchange = () => { clipState.page = pg.value; viewAudiences(); };
+  dy.onchange = () => { clipState.days = Number(dy.value); viewAudiences(); };
+  if (mgr) {
+    const pv = () => { v.querySelector('#plv').value = o.places[v.querySelector('#plp').value] || ''; };
+    v.querySelector('#plp').onchange = pv; pv();
+    v.querySelector('#plf').onsubmit = async (e) => {
+      e.preventDefault();
+      const province = v.querySelector('#plp').value;
+      try {
+        o.places = (await api('/api/places', { method: 'PUT', body: { province, value: v.querySelector('#plv').value } })).places; pv();
+        v.querySelector('#plp').selectedOptions[0].textContent = `${province}${o.places[province] ? ' (đã có mã)' : ''}`;
+        v.querySelector('#plc summary .small').textContent = `Đã có ${Object.keys(o.places).length}/${o.provinces.length}`;
+        toast(`Đã lưu mã địa điểm ${province}`);
+      } catch (err) { toast(err.message); }
+    };
+  }
+  const box = v.querySelector('#audbox');
+  const draw = () => {
+    if (!d.clips.length) {
+      box.innerHTML = `<div class="card" style="margin-top:16px"><p style="margin:0">${!clipState.page && !d.pages.some((p) => p.community) ? 'Chưa có Trang nào bật "Trang cộng đồng". Bật ở <a href="#/quy-dinh">Quy định đăng bài</a>, phần Thiết lập theo từng Fanpage, hoặc chọn một Fanpage ở trên.' : 'Chưa có Reels nào đăng từ FarmBase Social trong khoảng này.'}</p></div>`;
+      return;
+    }
+    const line = (g, name) => `<tr><td>${name}</td><td data-l="Clip">${fmtNum(g.clips)}</td><td data-l="Lượt xem">${numOr(g.views)}</td><td data-l="Xem trung bình">${secs(g.avg_ms)}</td><td data-l="Chia sẻ">${numOr(g.shares)}</td><td data-l="Theo dõi mới">${numOr(g.follows)}</td>`;
+    const head = (x) => `<thead><tr><th>${x}</th><th>Clip</th><th>Lượt xem</th><th>Xem trung bình</th><th>Chia sẻ</th><th>Theo dõi mới</th>`;
+    box.innerHTML = `<div class="card" style="margin-top:16px"><h2 style="margin-top:0">Theo nhóm khách</h2>
+        <table class="cards rep">${head('Nhóm khách')}<th></th></tr></thead><tbody>${d.groups.filter((g) => g.key || g.clips).map((g) => `${line(g, `<b>${esc(g.label)}</b>`)}<td>${g.clips && g.key ? `<button class="btn ghost sm" data-copy="${g.key}">Sao chép mã clip</button>` : ''}</td></tr>`).join('')}</tbody></table>
+        <p class="muted small">Dùng mã clip: trong Trình quản lý quảng cáo, tạo Đối tượng tùy chỉnh từ nguồn Video, chọn lọc theo mã video rồi dán vào. Lượt xem là số lần phát, một người có thể xem nhiều lần. Dấu – là Facebook chưa cho số liệu.</p></div>
+      ${d.provinces.length ? `<details class="card" style="margin-top:16px"><summary><b>Theo tỉnh được nhắc trong clip</b></summary><table class="cards rep">${head('Tỉnh, thành')}</tr></thead><tbody>${d.provinces.map((g) => `${line(g, esc(g.name))}</tr>`).join('')}</tbody></table><p class="muted small">Đây là nơi clip nói tới, không phải nơi ở của người xem. Clip nhắc nhiều tỉnh được tính cho từng tỉnh.</p></details>` : ''}
+      <div class="card" style="margin-top:16px"><h2 style="margin-top:0">Từng clip</h2><div class="audclips">${d.clips.map((c) => `<div class="audclip"><div class="grow"><div class="ellipsis"><b>${esc(c.message.split('\n')[0] || 'Clip không có chú thích')}</b></div>
+          <div class="muted small">${esc(c.page_name)} · ${fmtTime(c.at)} · ${numOr(c.views)} lượt xem · ${secs(c.avg_ms)}${c.provinces.length ? ` · ${esc(c.provinces.join(', '))}` : ''}</div>${c.error ? `<div class="small" style="color:var(--danger)">Chưa đọc được số liệu: ${esc(c.error)}</div>` : ''}</div>
+        <select data-tag="${c.id}" aria-label="Nhóm khách của clip" ${c.can_tag ? '' : 'disabled'}><option value="">Chưa chọn nhóm</option>${Object.entries(d.audiences).map(([k, l]) => `<option value="${k}" ${c.audience === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>`).join('')}</div>${d.truncated ? '<p class="muted small">Chỉ hiện 500 clip mới nhất. Chọn từng Fanpage hoặc khoảng ngắn hơn để xem đủ.</p>' : ''}</div>`;
+    box.querySelectorAll('[data-copy]').forEach((b) => (b.onclick = async () => {
+      const ids = d.clips.filter((c) => c.audience === b.dataset.copy).map((c) => c.fb_post_id);
+      try { await navigator.clipboard.writeText(ids.join(', ')); toast(`Đã sao chép mã của ${ids.length} clip`); } catch { modal(`<h2>Mã clip</h2><textarea rows="6" readonly>${esc(ids.join(', '))}</textarea><div class="actions"><button class="btn" data-close>Đóng</button></div>`, (m, close) => { m.querySelector('[data-close]').onclick = close; m.querySelector('textarea').select(); }); }
+    }));
+    box.querySelectorAll('[data-tag]').forEach((x) => (x.onchange = async () => {
+      try { await api(`/api/content/${x.dataset.tag}/clip`, { method: 'PATCH', body: { audience: x.value } }); d = await get(); draw(); toast('Đã lưu nhóm khách'); } catch (e) { if (!e.stale) toast(e.message); }
+    }));
+  };
+  draw();
+  // Số liệu cũ hơn 6 giờ: đọc lại từng lượt 20 clip, tối đa 5 lượt mỗi lần mở trang.
+  const seq = navSeq; const st = v.querySelector('#audst');
+  try {
+    for (let i = 0, left = d.stale; left && i < 5; i++) {
+      st.textContent = `Đang đọc số liệu mới từ Facebook, còn ${left} clip…`;
+      const r = await api(`/api/audiences/refresh?days=${clipState.days}${clipState.page ? `&page_id=${encodeURIComponent(clipState.page)}` : ''}`, { method: 'POST' });
+      if (seq !== navSeq) return;
+      left = r.left;
+      d = await get(); draw();
+    }
+    st.textContent = '';
+  } catch (e) { if (!e.stale) st.textContent = `Chưa đọc được số liệu mới: ${e.message}`; }
+}
+
 // ---------- Hộp thư ----------
 const CHANNEL = { message: '', comment: 'Bình luận', public_reply: 'Trả lời bình luận', private_reply: 'Nhắn riêng' };
 const inboxState = { kind: '', page: '', unread: false };
@@ -1132,11 +1207,13 @@ async function loadStyles(force) {
 }
 function pageFooter(st, pageId) {
   const ps = (st?.pages || []).find((p) => p.id === pageId)?.style || {};
+  if (ps.community) return ps.hashtags || ''; // Trang cộng đồng: không gắn liên hệ, kể cả liên hệ chung
   const has = ps.cta || ps.hotline || ps.website || ps.hashtags;
   const contact = has ? [ps.cta, ps.hotline, ps.website ? `Website: ${ps.website}` : ''].filter(Boolean).join('\n') : (st?.global?.contact || '');
   const tags = has ? ps.hashtags : (st?.global?.hashtags || '');
   return [contact, tags].filter(Boolean).join('\n\n');
 }
+const isCommunity = (st, pageId) => !!(st?.pages || []).find((p) => p.id === pageId)?.style?.community;
 const composeFor = (st, pageId, main) => [String(main || '').trim(), pageFooter(st, pageId)].filter(Boolean).join('\n\n');
 
 function contentForm(pages, item, perms, pre) {
@@ -1164,6 +1241,7 @@ function contentForm(pages, item, perms, pre) {
       <label for="msg">${editing ? 'Nội dung' : 'Nội dung chung'}</label><textarea id="msg" rows="7" maxlength="5000" placeholder="Viết nội dung bài đăng…">${esc(v.message || '')}</textarea>
       <div class="muted small" id="cnt"></div>
       ${editing ? '' : '<div id="pv"></div>'}
+      <div id="cwarn"></div>
       <label for="lnk">Liên kết (không bắt buộc)</label><input id="lnk" type="url" placeholder="https://farmbase.vn/…" value="${esc(v.link || '')}">
       <label>Ảnh hoặc video</label>
       ${perms.media_enabled
@@ -1172,6 +1250,7 @@ function contentForm(pages, item, perms, pre) {
             <div class="row"><label class="btn ghost sm upl">Tải ảnh, video lên<input id="mfile" type="file" accept="image/jpeg,image/png,image/gif,image/webp,video/mp4,video/quicktime" multiple hidden></label><button type="button" class="btn ghost sm" id="mlib">Chọn từ kho</button></div>
             <div class="muted small">Tối đa 10 ảnh (mỗi ảnh 10 MB) hoặc 1 video MP4 (95 MB). Có ảnh hoặc video thì nội dung làm chú thích.</div><div id="mmsg"></div></div>`
         : '<div class="muted small">Chưa bật kho lưu ảnh, video. Tạm thời dán đường dẫn ảnh công khai bên dưới.</div>'}
+      <fieldset class="clipset" id="clipw" hidden></fieldset>
       <details class="ai" id="mpbox" ${v.ai?.media_prompt ? 'open' : ''}><summary>✨ Tạo prompt hình ảnh, video từ nội dung bài</summary>
         <div class="muted small">AI đọc nội dung bài, chọn mẫu phù hợp trong <a href="/prompt/" target="_blank" rel="noopener">Thư viện prompt</a>, rồi viết prompt hoàn chỉnh để Quý khách dán vào Claude tạo hình. Video có kèm storyline và storyboard.</div>
         <input id="mpnote" maxlength="500" placeholder="Yêu cầu thêm (không bắt buộc), ví dụ: khổ 1:1, dùng ảnh chụp thật tại vườn" aria-label="Yêu cầu thêm cho prompt">
@@ -1201,6 +1280,7 @@ function openContentForm(pages, item, perms, pre) {
       const ids = pickedPages();
       for (const id of ids) if (!variants[id]) variants[id] = { text: composeFor(st, id, f.msg.value), edited: false };
       for (const id of ids) if (!variants[id].edited) variants[id].text = composeFor(st, id, f.msg.value);
+      checkWarn();
       if (!ids.length) { pv.innerHTML = ''; return; }
       pv.innerHTML = `<div class="pvhead"><b>Bài sẽ đăng trên từng Trang</b><span class="muted small">Tự gắn lời kêu gọi, hotline, website, hashtag của từng Trang. <a href="#/quy-dinh" target="_blank" rel="noopener">Thiết lập</a></span></div>
         ${ids.map((id) => { const p = pages.find((x) => x.id === id); const note = (st.pages.find((x) => x.id === id)?.style || {}).note; return `<div class="pvar" data-pid="${esc(id)}">
@@ -1208,7 +1288,7 @@ function openContentForm(pages, item, perms, pre) {
           <textarea rows="${ids.length > 1 ? 6 : 5}" maxlength="5000" data-var="${esc(id)}">${esc(variants[id].text)}</textarea>
           <div class="row sact"><button type="button" class="btn ghost sm" data-adapt="${esc(id)}">✨ AI chỉnh cho Trang này</button>${variants[id].edited ? `<button type="button" class="btn ghost sm" data-resync="${esc(id)}">Lấy lại theo nội dung chung</button>` : ''}${note ? `<span class="muted small" title="${esc(note)}">Có lưu ý riêng</span>` : ''}</div></div>`; }).join('')}`;
       pv.querySelectorAll('[data-var]').forEach((t) => (t.oninput = () => {
-        const v = variants[t.dataset.var]; const was = v.edited; v.text = t.value; v.edited = true;
+        const v = variants[t.dataset.var]; const was = v.edited; v.text = t.value; v.edited = true; checkWarn();
         if (!was) { const tag = t.closest('.pvar').querySelector('.tag'); tag.textContent = 'Đã sửa riêng'; tag.classList.remove('muted'); }
       }));
       pv.querySelectorAll('[data-resync]').forEach((b) => (b.onclick = () => { variants[b.dataset.resync].edited = false; drawVariants(); }));
@@ -1222,12 +1302,56 @@ function openContentForm(pages, item, perms, pre) {
         } catch (e) { toast(e.message); b.disabled = false; b.textContent = '✨ AI chỉnh cho Trang này'; }
       }));
     };
+    // Thiết lập clip: nhóm khách, tỉnh, nhãn AI (chỉ hiện khi bài có video).
+    let clipOpt = null;
+    const clip = { audience: item?.audience || '', provinces: [...(item?.provinces || [])], ai: item ? !!item.ai_label : null };
+    const community = () => pickedPages().some((id) => isCommunity(st, id));
+    const drawClip = () => {
+      const w = m.querySelector('#clipw');
+      if (!w || !clipOpt) return;
+      w.hidden = !media.some((x) => x.kind === 'video');
+      if (w.hidden) return;
+      const need = community();
+      const first = clip.provinces[0];
+      w.innerHTML = `<legend>Thiết lập clip</legend>
+        <label for="caud">Clip này dành cho ai${need ? ' (bắt buộc với Trang cộng đồng)' : ''}</label>
+        <select id="caud"><option value="">Chọn nhóm khách</option>${Object.entries(clipOpt.audiences).map(([k, l]) => `<option value="${k}" ${clip.audience === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
+        <div class="muted small">Chỉ dùng nội bộ để xem báo cáo và gom người xem. Người xem Facebook không thấy.</div>
+        <label for="cprov">Tỉnh được nhắc trong clip</label>
+        ${clip.provinces.length ? `<div class="chips">${clip.provinces.map((p, i) => `<button type="button" class="chip${i === 0 ? ' on' : ''}" data-prm="${i}" aria-label="Bỏ ${esc(p)}">${esc(p)} ×</button>`).join('')}</div>` : ''}
+        <select id="cprov" ${clip.provinces.length >= 10 ? 'disabled' : ''}><option value="">${clip.provinces.length ? 'Thêm tỉnh khác' : 'Chọn tỉnh, thành'}</option>${clipOpt.provinces.filter((p) => !clip.provinces.includes(p)).map((p) => `<option>${esc(p)}</option>`).join('')}</select>
+        <div class="muted small">${!first ? 'Chọn được nhiều tỉnh. Facebook chỉ hiện một vị trí: tỉnh chọn đầu tiên.' : clipOpt.places[first] ? `Facebook hiện vị trí: ${esc(first)}. Các tỉnh khác chỉ lưu trong hệ thống.` : `Chưa có mã địa điểm của ${esc(first)} nên Facebook chưa hiện vị trí. Quản lý thêm mã ở trang <a href="#/nhom-khach" target="_blank" rel="noopener">Nhóm khách xem clip</a>.`}</div>
+        <label class="check"><input type="checkbox" id="cai" ${(clip.ai === null ? need : clip.ai) ? 'checked' : ''}> Gắn nhãn AI trên Facebook</label>
+        <div class="muted small">Bật khi clip có giọng đọc AI hoặc hình AI giống thật. Nhãn và vị trí chỉ gửi được khi đăng dạng Reels.</div>`;
+      w.querySelector('#caud').onchange = (e) => { clip.audience = e.target.value; };
+      w.querySelector('#cprov').onchange = (e) => { if (e.target.value) { clip.provinces.push(e.target.value); drawClip(); w.querySelector('#cprov').focus(); } };
+      w.querySelectorAll('[data-prm]').forEach((b) => (b.onclick = () => { clip.provinces.splice(Number(b.dataset.prm), 1); drawClip(); }));
+      w.querySelector('#cai').onchange = (e) => { clip.ai = e.target.checked; };
+    };
+    api('/api/clip-options', { quiet: true }).then((x) => { clipOpt = x; drawClip(); }).catch(() => {});
+    // Trang cộng đồng: cảnh báo khi bài có tên công ty, giá, số điện thoại (máy chủ kiểm tra, chờ ngừng gõ 0,6 giây).
+    let warnT; let warnSeq = 0;
+    const checkWarn = () => {
+      clearTimeout(warnT);
+      warnT = setTimeout(async () => {
+        const box = m.querySelector('#cwarn'); const seq = ++warnSeq;
+        const texts = Object.fromEntries(pickedPages().filter((id) => isCommunity(st, id)).map((id) => [id, pv ? variants[id]?.text ?? '' : f.msg.value]));
+        if (!Object.keys(texts).length) { box.innerHTML = ''; return; }
+        try {
+          const d = await api('/api/content/check', { method: 'POST', body: { texts } });
+          if (seq !== warnSeq) return;
+          box.innerHTML = Object.entries(d.warnings).filter(([, l]) => l.length).map(([id, l]) => `<div class="alert warn small"><b>${esc(pages.find((p) => p.id === id)?.name || item?.page_name || 'Trang cộng đồng')}</b> là Trang cộng đồng, bài đang có: ${esc(l.join(', '))}.</div>`).join('');
+        } catch { /* cảnh báo không chặn việc soạn bài */ }
+      }, 600);
+    };
+    if (!pv) loadStyles().then((x) => { st = x; drawClip(); checkWarn(); });
     if (pv) {
-      loadStyles().then((x) => { st = x; drawVariants(); });
+      loadStyles().then((x) => { st = x; drawVariants(); drawClip(); });
+      f.querySelectorAll('input[name=pg]').forEach((c) => c.addEventListener('change', drawClip));
       f.querySelectorAll('input[name=pg]').forEach((c) => c.addEventListener('change', drawVariants));
     }
     let syncT;
-    f.msg.oninput = () => { upd(); clearTimeout(syncT); syncT = setTimeout(drawVariants, 200); };
+    f.msg.oninput = () => { upd(); clearTimeout(syncT); syncT = setTimeout(pv ? drawVariants : checkWarn, 200); };
     upd();
     m.querySelector('[data-close]').onclick = close;
     const media = [...(item?.media || pre?.media || [])];
@@ -1237,6 +1361,7 @@ function openContentForm(pages, item, perms, pre) {
     if (ar) { ar.checked = !!item?.as_reel; ar.onchange = () => { reelTouched = true; }; }
     const drawMedia = () => {
       if (!mlist) return;
+      drawClip();
       mlist.innerHTML = media.map((x, i) => `<div class="mi">${x.kind === 'video' ? `<video src="${esc(x.url)}" muted preload="metadata"></video><span class="tag">Video</span>` : `<img src="${esc(x.url)}" alt="">`}
         <button type="button" class="mx" data-mrm="${i}" aria-label="Bỏ file này">×</button></div>`).join('');
       mlist.querySelectorAll('[data-mrm]').forEach((b) => (b.onclick = () => { media.splice(Number(b.dataset.mrm), 1); drawMedia(); }));
@@ -1353,10 +1478,17 @@ function openContentForm(pages, item, perms, pre) {
         message: f.msg.value, link: f.lnk.value.trim(), image_url: f.img.value.trim(), media_ids: media.map((x) => x.id), as_reel: !!(m.querySelector('#asreel')?.checked && media.some((x) => x.kind === 'video')),
         scheduled_at: f.when.value ? Math.floor(new Date(f.when.value).getTime() / 1000) : null,
       };
+      if (clipOpt && media.some((x) => x.kind === 'video')) {
+        body.audience = clip.audience; body.provinces = clip.provinces;
+        if (clip.ai !== null) body.ai_label = clip.ai;
+      }
       const am = readMp();
       if (am?.media_prompt?.trim()) body.ai_media = am;
       const msgBox = m.querySelector('#fmsg');
       if (!item && !page_ids.length) { msgBox.innerHTML = '<div class="alert err">Vui lòng chọn ít nhất một Fanpage.</div>'; return; }
+      if (act !== 'draft' && clipOpt && community() && media.some((x) => x.kind === 'video') && !clip.audience) {
+        msgBox.innerHTML = '<div class="alert err">Vui lòng chọn "Clip này dành cho ai" trong phần Thiết lập clip.</div>'; m.querySelector('#caud')?.focus(); return;
+      }
       if (act === 'reschedule') {
         if (!body.scheduled_at) { msgBox.innerHTML = '<div class="alert err">Vui lòng chọn giờ đăng. Muốn đăng ngay, bấm Hủy lịch rồi Duyệt và đăng.</div>'; return; }
         if (!(await confirmBox('Cập nhật bài hẹn giờ?', `Lịch trên Facebook sẽ được thay bằng nội dung mới, đăng lúc ${fmtTime(body.scheduled_at)} trên: ${item.page_name}.`, 'Cập nhật'))) return;
@@ -1461,6 +1593,8 @@ function contentCard(c, perms) {
       <div class="muted small ellipsis"><b>${esc(c.page_name)}</b> · ${when} <span class="badge ${cls}">${label}</span></div>
       <div class="msg">${c.message ? esc(c.message) : '<span class="muted">(Bài chỉ có ảnh, video hoặc liên kết)</span>'}</div>
       ${c.link ? `<div class="small ellipsis"><a href="${esc(c.link)}" target="_blank" rel="noopener">${esc(c.link)}</a></div>` : ''}
+      ${c.media?.some((x) => x.kind === 'video') && (c.audience_label || c.provinces?.length || c.ai_label) ? `<div class="small cliptags">${[c.audience_label, ...(c.provinces || []), c.ai_label && c.as_reel ? 'Nhãn AI' : ''].filter(Boolean).map((x) => `<span class="badge">${esc(x)}</span>`).join(' ')}</div>` : ''}
+      ${c.warnings?.length && c.status !== 'published' ? `<div class="alert warn small">Trang cộng đồng, bài đang có: ${esc(c.warnings.join(', '))}.</div>` : ''}
       ${c.reject_reason ? `<div class="alert warn small">Lý do từ chối: ${esc(c.reject_reason)}</div>` : ''}
       ${c.status === 'failed' && c.last_error ? `<div class="alert err small">Facebook báo lỗi: ${esc(c.last_error)}</div>` : ''}
       ${c.ai?.reason ? `<div class="small aiwhy">${icon('ai')} ${esc(c.ai.topic_title ? `${c.ai.topic_title}: ` : '')}${esc(c.ai.reason)}${c.ai.check && !c.ai.check.ok ? ' <span class="badge warn">Cần xem lại</span>' : ''}</div>` : ''}
@@ -1583,6 +1717,8 @@ function openApprove(c) {
       <div class="pick">${pages.map((p) => `<label class="check"><input type="checkbox" name="pg" value="${esc(p.id)}" ${p.id === c.page_id ? 'checked' : ''}> ${esc(p.name)}</label>`).join('')}</div>
       <label for="apw">Thời gian đăng</label><input id="apw" type="datetime-local" value="${toLocalInput(c.scheduled_at)}">
       <div class="muted small">Để trống: đăng ngay. Hẹn giờ: cách hiện tại ít nhất 10 phút, tối đa 30 ngày; Facebook tự đăng đúng giờ.</div>
+      <div id="apaud"></div>
+      ${c.warnings?.length ? `<div class="alert warn small">Trang cộng đồng, bài đang có: ${esc(c.warnings.join(', '))}.</div>` : ''}
       <div id="apmsg"></div>
       <div class="actions"><button type="button" class="btn ghost" data-close>Hủy</button><button type="button" class="btn" data-go>Đăng</button></div>
     </form>`, (m, close) => {
@@ -1595,6 +1731,10 @@ function openApprove(c) {
       go.textContent = `${t && t > Date.now() / 1000 + 600 ? 'Hẹn giờ đăng' : 'Đăng ngay'}${n > 1 ? ` lên ${n} Fanpage` : ''}`;
     };
     f.oninput = label; f.onchange = label; label();
+    // Clip chưa có nhóm khách (ví dụ bài tạo qua API): chọn ngay ở bước duyệt.
+    if (!c.audience && c.media?.some((x) => x.kind === 'video')) api('/api/clip-options', { quiet: true }).then((o) => {
+      m.querySelector('#apaud').innerHTML = `<label for="apa">Clip này dành cho ai${c.community ? ' (bắt buộc với Trang cộng đồng)' : ''}</label><select id="apa"><option value="">Chọn nhóm khách</option>${Object.entries(o.audiences).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join('')}</select>`;
+    }).catch(() => {});
     m.querySelector('[data-close]').onclick = close;
     go.onclick = async () => {
       const page_ids = [...f.querySelectorAll('input[name=pg]:checked')].map((i) => i.value);
@@ -1602,7 +1742,7 @@ function openApprove(c) {
       const scheduled_at = f.apw.value ? Math.floor(new Date(f.apw.value).getTime() / 1000) : null;
       m.querySelectorAll('button').forEach((x) => (x.disabled = true));
       try {
-        const r = await api(`/api/content/${c.id}/approve`, { method: 'POST', body: { page_ids, scheduled_at } });
+        const r = await api(`/api/content/${c.id}/approve`, { method: 'POST', body: { page_ids, scheduled_at, ...(m.querySelector('#apa')?.value ? { audience: m.querySelector('#apa').value } : {}) } });
         close();
         const failed = r.items.filter((i) => i.status === 'failed').length;
         toast(failed ? `Có ${failed} bài đăng lỗi, xem chi tiết trong danh sách` : 'Đã gửi lên Facebook');
@@ -1780,8 +1920,10 @@ async function renderPageStyles() {
   const ed = d.can_edit;
   box.innerHTML = `<h2 style="margin-top:0">Thiết lập theo từng Fanpage</h2>
     <p class="muted small">Khi soạn một bài cho nhiều Trang, mỗi Trang tự gắn phần cuối bài riêng dưới đây. Trang để trống thì dùng liên hệ và hashtag chung ở trên. "Lưu ý nội dung" giúp AI chỉnh bài cho hợp từng Trang.</p>
-    <div class="pslist">${d.pages.map((p) => { const s = p.style || {}; return `<details class="pstyle" ${d.pages.length === 1 ? 'open' : ''}><summary><b>${esc(p.name)}</b> <span class="muted small">${s.hotline || s.hashtags || s.cta ? 'Đã thiết lập' : 'Dùng thiết lập chung'}</span></summary>
+    <div class="pslist">${d.pages.map((p) => { const s = p.style || {}; return `<details class="pstyle" ${d.pages.length === 1 ? 'open' : ''}><summary><b>${esc(p.name)}</b> ${s.community ? '<span class="badge">Trang cộng đồng</span> ' : ''}<span class="muted small">${s.hotline || s.hashtags || s.cta ? 'Đã thiết lập' : 'Dùng thiết lập chung'}</span></summary>
       <form data-ps="${esc(p.id)}" novalidate>
+        <label class="check"><input type="checkbox" name="community" ${s.community ? 'checked' : ''} ${ed ? '' : 'disabled'}> Trang cộng đồng</label>
+        <div class="muted small">Bật: cuối bài chỉ gắn hashtag, không gắn lời kêu gọi, hotline, website; clip bật sẵn nhãn AI và phải chọn nhóm khách; cảnh báo khi bài có tên công ty, giá hoặc số điện thoại.</div>
         <label>Lời kêu gọi (call-to-action)</label><input name="cta" maxlength="300" placeholder="Ví dụ: 👉 Nhắn tin cho Trang để đăng ký tham gia" value="${esc(s.cta || '')}" ${ed ? '' : 'disabled'}>
         <label>Hotline</label><input name="hotline" maxlength="200" placeholder="Ví dụ: Hotline BVI: 0944 374 068" value="${esc(s.hotline || '')}" ${ed ? '' : 'disabled'}>
         <label>Website</label><input name="website" maxlength="200" placeholder="https://farmbase.vn" value="${esc(s.website || '')}" ${ed ? '' : 'disabled'}>
@@ -1792,12 +1934,12 @@ async function renderPageStyles() {
       </form></details>`; }).join('')}</div>`;
   box.querySelectorAll('form[data-ps]').forEach((fm) => {
     const prev = fm.querySelector('.pfoot');
-    const live = () => { const tmp = { ...d, pages: d.pages.map((p) => (p.id === fm.dataset.ps ? { ...p, style: { cta: fm.cta.value, hotline: fm.hotline.value, website: fm.website.value, hashtags: fm.hashtags.value } } : p)) }; prev.textContent = pageFooter(tmp, fm.dataset.ps) || '(trống)'; };
+    const live = () => { const tmp = { ...d, pages: d.pages.map((p) => (p.id === fm.dataset.ps ? { ...p, style: { cta: fm.cta.value, hotline: fm.hotline.value, website: fm.website.value, hashtags: fm.hashtags.value, community: fm.community.checked } } : p)) }; prev.textContent = pageFooter(tmp, fm.dataset.ps) || '(trống)'; };
     fm.querySelectorAll('input').forEach((i) => (i.oninput = live));
     fm.onsubmit = async (e) => {
       e.preventDefault();
       try {
-        await api(`/api/styles/${encodeURIComponent(fm.dataset.ps)}`, { method: 'PUT', body: { cta: fm.cta.value, hotline: fm.hotline.value, website: fm.website.value, hashtags: fm.hashtags.value, note: fm.note.value } });
+        await api(`/api/styles/${encodeURIComponent(fm.dataset.ps)}`, { method: 'PUT', body: { cta: fm.cta.value, hotline: fm.hotline.value, website: fm.website.value, hashtags: fm.hashtags.value, note: fm.note.value, community: fm.community.checked } });
         toast('Đã lưu thiết lập Trang'); stylesCache = null;
       } catch (err) { toast(err.message); }
     };
@@ -2499,7 +2641,7 @@ const ACTIONS = {
   login: 'Đăng nhập', logout: 'Đăng xuất', logout_all: 'Đăng xuất mọi thiết bị', login_failed: 'Đăng nhập sai',
   account_locked: 'Tạm khóa do nhập sai', password_changed: 'Đổi mật khẩu', password_reset: 'Cấp lại mật khẩu',
   user_created: 'Tạo tài khoản', user_updated: 'Sửa tài khoản', user_unlocked: 'Mở khóa tài khoản',
-  post_created: 'Soạn bài nháp', post_updated: 'Sửa bài', post_time_changed: 'Đổi giờ đăng', post_submitted: 'Gửi duyệt bài', post_rejected: 'Từ chối bài',
+  clip_tagged: 'Chọn nhóm khách cho clip', place_updated: 'Sửa mã địa điểm của tỉnh', post_created: 'Soạn bài nháp', post_updated: 'Sửa bài', post_time_changed: 'Đổi giờ đăng', post_submitted: 'Gửi duyệt bài', post_rejected: 'Từ chối bài',
   post_published: 'Đăng bài lên Fanpage', post_scheduled: 'Hẹn giờ đăng bài', post_publish_failed: 'Đăng bài lỗi',
   post_cancelled: 'Hủy lịch đăng', post_rescheduled: 'Sửa bài hẹn giờ', page_style_updated: 'Thiết lập footer Fanpage', source_added: 'Thêm nguồn nội dung', competitor_added: 'Thêm đối thủ', sat_channel_added: 'Thêm kênh vệ tinh', sat_channel_updated: 'Sửa kênh vệ tinh', sat_channel_removed: 'Xóa kênh vệ tinh', sat_account_added: 'Thêm tài khoản kênh vệ tinh', sat_account_updated: 'Sửa tài khoản kênh vệ tinh', sat_account_removed: 'Xóa tài khoản kênh vệ tinh', sat_item_added: 'Thêm video kênh vệ tinh', sat_item_updated: 'Sửa video kênh vệ tinh', sat_item_removed: 'Xóa video kênh vệ tinh', sat_post_added: 'Ghi nhận video vệ tinh đã đăng', sat_post_updated: 'Cập nhật số liệu video vệ tinh', sat_post_removed: 'Xóa số liệu video vệ tinh', sat_link_added: 'Tạo liên kết đếm lượt bấm', sat_link_removed: 'Xóa liên kết đếm lượt bấm', competitor_updated: 'Sửa đối thủ', competitor_removed: 'Xóa đối thủ', competitor_item_added: 'Lưu quảng cáo, bài đối thủ', competitor_item_removed: 'Xóa mục đối thủ', competitors_fetched: 'Cập nhật dữ liệu đối thủ', competitor_report: 'AI tổng hợp đối thủ', video_keywords_updated: 'Sửa từ khóa video tham khảo', videos_fetched: 'Lấy video tham khảo', videos_searched: 'Tìm video YouTube', video_added: 'Lưu video tham khảo', source_removed: 'Bỏ nguồn nội dung', post_deleted: 'Xóa bài nháp',
   media_uploaded: 'Tải ảnh/video lên', media_updated: 'Sửa thông tin ảnh/video', media_deleted: 'Xóa ảnh/video khỏi kho', ai_models_updated: 'Đổi model Claude', prompt_accepted: 'Thêm prompt bổ sung', prompt_dismissed: 'Bỏ qua prompt đề xuất', rules_updated: 'Sửa quy định đăng bài', ai_written: 'AI viết bài', ai_media_prompt: 'AI tạo prompt hình ảnh, video', media_to_prompt: 'Ảnh, video thành prompt', prompt_extra_added: 'Lưu prompt bổ sung', api_key_created: 'Tạo mã API', api_key_revoked: 'Thu hồi mã API', api_post_created: 'API tạo bài chờ duyệt', api_knowledge_added: 'API thêm tài liệu kiến thức', api_media_uploaded: 'API tải ảnh/clip vào Kho', api_post_updated: 'API sửa bài chờ duyệt', api_key_updated: 'Đổi quyền tin nhắn của mã API', webhook_created: 'Thêm webhook', webhook_updated: 'Sửa webhook', webhook_deleted: 'Xóa webhook', webhook_rotated: 'Đổi khóa ký webhook', webhook_tested: 'Gửi thử webhook', webhook_retried: 'Gửi lại webhook',
@@ -3858,6 +4000,7 @@ async function render() {
       case 'video-tham-khao': return me.role !== 'agent' ? await viewVideos() : go('tong-quan');
       case 'doi-thu': return me.role !== 'agent' ? await viewCompetitors() : go('tong-quan');
       case 'kenh-ve-tinh': return me.role === 'agent' ? go('tong-quan') : q.get('id') ? await viewSatChannel(q.get('id')) : await viewSatellite();
+      case 'nhom-khach': return me.role !== 'agent' ? await viewAudiences() : go('tong-quan');
       case 'lich-ve-tinh': return me.role !== 'agent' ? await viewSatCalendar() : go('tong-quan');
       case 'nguon-noi-dung': return await viewSources();
       case 'chu-de': return me.role !== 'agent' ? await viewTopics(q) : go('tong-quan');

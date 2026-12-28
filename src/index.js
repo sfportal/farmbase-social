@@ -23,6 +23,7 @@ import * as cowork from './routes/cowork.js';
 import * as dreq from './routes/design-requests.js';
 import * as openapi from './routes/openapi.js';
 import * as sat from './routes/satellite.js';
+import * as aud from './routes/audience.js';
 import * as webhooks from './routes/webhooks.js';
 
 // [method, mẫu đường dẫn, hàm, tùy chọn]
@@ -50,6 +51,12 @@ const ROUTES = [
   ['GET', '/api/content', content.listContent],
   ['GET', '/api/content/shared', content.sharedLinks],
   ['GET', '/api/content/free-slots', content.freeSlots],
+  ['GET', '/api/clip-options', aud.clipOptions],
+  ['PUT', '/api/places', aud.savePlace],
+  ['POST', '/api/content/check', aud.checkTexts],
+  ['PATCH', '/api/content/:id/clip', aud.tagClip],
+  ['GET', '/api/audiences', aud.audienceReport],
+  ['POST', '/api/audiences/refresh', aud.refreshStats],
   ['GET', '/api/content/timeline', content.contentTimeline],
   ['POST', '/api/content', content.createContent],
   ['PATCH', '/api/content/:id', content.updateContent],
