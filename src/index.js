@@ -24,6 +24,8 @@ import * as dreq from './routes/design-requests.js';
 import * as openapi from './routes/openapi.js';
 import * as sat from './routes/satellite.js';
 import * as aud from './routes/audience.js';
+import * as clipReport from './routes/clip-report.js';
+import { runClipStats } from './lib/clip-stats.js';
 import * as webhooks from './routes/webhooks.js';
 
 // [method, mẫu đường dẫn, hàm, tùy chọn]
@@ -57,6 +59,9 @@ const ROUTES = [
   ['PATCH', '/api/content/:id/clip', aud.tagClip],
   ['GET', '/api/audiences', aud.audienceReport],
   ['POST', '/api/audiences/refresh', aud.refreshStats],
+  ['GET', '/api/clips', clipReport.clipList],
+  ['GET', '/api/clips/:id', clipReport.clipDetail],
+  ['POST', '/api/clips/:id/refresh', clipReport.refreshClip],
   ['GET', '/api/content/timeline', content.contentTimeline],
   ['POST', '/api/content', content.createContent],
   ['PATCH', '/api/content/:id', content.updateContent],
@@ -307,7 +312,8 @@ export default {
   async scheduled(event, env, ctx) {
     // Gói miễn phí chỉ cho 5 lịch Cron cho cả tài khoản (dùng chung với các Worker khác),
     // nên Worker này dùng đúng 1 lịch "0,15,45 0,22,23 * * *" (giờ UTC) và tự chia việc theo giờ:
-    // 7h00 VN: trợ lý AI; 5h15 VN: video YouTube tham khảo; 5h45, 6h15, 6h45 VN: cập nhật đối thủ.
+    // 7h00 VN: trợ lý AI; 5h15 VN: video YouTube tham khảo; 5h45, 6h15, 6h45 VN: cập nhật đối thủ;
+    // 5h00, 6h00, 7h15, 7h45 VN: lưu số liệu từng clip Reels của ngày.
     const d = new Date(event.scheduledTime || Date.now());
     const h = d.getUTCHours();
     const m = d.getUTCMinutes();
@@ -316,5 +322,6 @@ export default {
     if (h === 0 && m < 10) return run('assistant', assistant.runDaily(env));
     if (h === 22 && m >= 10 && m < 30) return run('videos', videos.runVideos(env));
     if ((h === 22 && m >= 40) || (h === 23 && m >= 10)) return run('competitors', competitors.runCompetitors(env, { staleHours: 20 }));
+    return run('clips', runClipStats(env));
   },
 };

@@ -674,3 +674,36 @@ table.cards tr[hidden] { display: none !important; }
 .audclip select { width: 220px; flex: none; }
 #plf select { width: 220px; }
 @media (max-width: 720px) { .audclip { flex-direction: column; align-items: stretch; } .audclip select, #plf select { width: 100%; } }
+
+/* Báo cáo từng video */
+.vhead { flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.vhead h2 { margin: 0; }
+.vname { min-width: 220px; }
+table.rep td.vname { white-space: normal; }
+.vname a { color: inherit; text-decoration: none; }
+.vname a:hover { text-decoration: underline; }
+.verr { color: var(--danger); }
+.vkpis { margin: 16px 0; }
+.vkpis .card { margin: 0; }
+.vread { min-height: 20px; margin-bottom: 8px; }
+.vbars { display: flex; align-items: flex-end; gap: 2px; height: 120px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+.vbars button { flex: 1; min-width: 0; max-width: 48px; height: 100%; padding: 0; border: 0; background: none; display: flex; align-items: flex-end; cursor: pointer; }
+.vbars i { display: block; width: 100%; background: var(--leaf); border-radius: 4px 4px 0 0; }
+.vbars button:hover i, .vbars button:focus-visible i { background: var(--forest); }
+.vline { position: relative; height: 220px; touch-action: pan-y; cursor: crosshair; margin-bottom: 4px; }
+.vline svg { width: 100%; height: 100%; display: block; overflow: visible; }
+.vline path, .vline line { vector-effect: non-scaling-stroke; fill: none; }
+.vline .g { stroke: var(--line); stroke-width: 1; }
+.vline .a { fill: var(--leaf); fill-opacity: .1; }
+.vline .l { stroke: var(--leaf); stroke-width: 2; stroke-linejoin: round; }
+.vline .v { stroke: var(--muted); stroke-width: 2; stroke-dasharray: 5 4; }
+.vline .yl { position: absolute; right: 0; font-size: 12px; color: var(--muted); background: var(--surface); padding: 0 2px; }
+.vline .cur { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--fg); pointer-events: none; }
+.vkey { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 6px; }
+.vkey i { display: inline-block; width: 18px; border-top: 2px solid var(--leaf); vertical-align: middle; margin-right: 6px; }
+.vkey i.v { border-top: 2px dashed var(--muted); }
+.vtips { margin: 0; padding-left: 20px; }
+.vtips li + li { margin-top: 6px; }
+.vtable { border-collapse: collapse; margin-top: 6px; }
+.vtable th, .vtable td { text-align: left; padding: 3px 24px 3px 0; border-bottom: 1px solid var(--line); }
+@media (max-width: 720px) { .vname { min-width: 0; } }

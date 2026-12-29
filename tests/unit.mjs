@@ -190,3 +190,27 @@ console.log('unit: đạt');
   assert.equal(readReelMetrics({ data: [{ name: 'post_video_social_actions', values: [{ value: 9 }] }] }).shares, null, 'số gộp không tính là chia sẻ');
   console.log('unit: nhóm khách, Trang cộng đồng đạt');
 }
+
+// Báo cáo từng video: đọc biểu đồ giữ chân, chỉ số tính thêm, tăng theo ngày
+{
+  const { readRetention, readReelMetrics, clipMetrics, dailyGrowth, retentionAt, vnDay } = await import('../src/lib/clip-stats.js');
+  assert.deepEqual(readRetention({ 0: 1, 2: 0.4, 1: 0.6 }), [[0, 1], [0.5, 0.6], [1, 0.4]], 'xếp theo số, không theo chữ');
+  assert.deepEqual(readRetention({ 0: 100, 1: 60, 2: 40 }), [[0, 1], [0.5, 0.6], [1, 0.4]], 'nhận cả dạng phần trăm');
+  assert.equal(readRetention([1.2, 0.8, 0.5])[0][1], 1.2, 'xem lại có thể vượt 100%');
+  assert.equal(readRetention({}), null); assert.equal(readRetention(0.5), null);
+  assert.equal(retentionAt([[0, 1], [0.5, 0.6], [1, 0.4]], 0.25), 0.8);
+  const m = readReelMetrics({ data: [{ name: 'post_video_social_actions', values: [{ value: { COMMENT: 2 } }] }, { name: 'post_video_likes_by_reaction_type', values: [{ value: {} }] }] });
+  assert.deepEqual([m.comments, m.shares, m.likes, m.replays], [2, 0, 0, null]);
+  // Clip 40 giây, mất người mạnh ở giây 20 đến 24
+  const c = clipMetrics({ views: 1000, shares: 12, comments: null, follows: 0, likes: 5, avg_ms: 10000, length_ms: 40000, retention: [[0, 1], [0.075, 0.7], [0.5, 0.6], [0.6, 0.2], [1, 0.1]] });
+  assert.deepEqual([c.watched, c.hook, c.share_1k, c.comment_1k, c.follow_1k, c.drop.from, c.drop.to, c.drop.lost], [0.25, 0.7, 12, null, 0, 20, 24, 0.4]);
+  assert.deepEqual(clipMetrics({ views: null, avg_ms: null, length_ms: null, retention: null }), { watched: null, hook: null, finish: null, share_1k: null, comment_1k: null, follow_1k: null, like_1k: null, drop: null });
+  const T = (s) => Date.parse(`${s}+07:00`) / 1000;
+  assert.equal(vnDay(T('2026-12-29T05:00:00')), '2026-12-29');
+  const pub = T('2026-12-26T19:30:00');
+  assert.deepEqual(dailyGrowth([{ at: T('2026-12-27T05:00:00'), views: 300 }, { at: T('2026-12-28T05:00:00'), views: 900 }, { at: T('2026-12-30T05:00:00'), views: 1100 }], pub),
+    [{ day: '2026-12-26', views: 300 }, { day: '2026-12-27', views: 600 }, { day: '2026-12-28', views: 100 }, { day: '2026-12-29', views: 100 }], 'sáng tính cho hôm trước, thiếu ngày thì chia đều');
+  assert.deepEqual(dailyGrowth([{ at: T('2026-12-27T05:00:00'), views: 5000 }], T('2026-12-01T19:30:00')), [], 'clip cũ mới đọc 1 lần: chưa biết mức tăng');
+  assert.deepEqual(dailyGrowth([{ at: T('2026-12-27T05:00:00'), views: 100 }, { at: T('2026-12-28T05:00:00'), views: 90 }], 0), [{ day: '2026-12-27', views: 0 }], 'Facebook giảm số thì tính 0');
+  console.log('unit: báo cáo từng video đạt');
+}

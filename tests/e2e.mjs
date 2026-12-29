@@ -15,6 +15,7 @@ const fakePost = (pageId, i) => ({
   reactions: { data: [], summary: { total_count: 10 * i } }, comments: { data: [], summary: { total_count: i } }, shares: { count: i % 2 },
 });
 const graphWrites = [];
+let reelFull = false;
 let fbSeq = 0;
 const hookHits = []; // webhook đi: máy chủ bên thứ ba giả nhận ở /hook-ok, /hook-fail (trả lỗi 500)
 const fakeGraph = createServer(async (req, res) => {
@@ -120,6 +121,11 @@ const fakeGraph = createServer(async (req, res) => {
     { id: '1', created_time: fakePost(rl[1], 1).created_time, description: 'trùng', likes: { summary: { total_count: 99 } }, comments: { summary: { total_count: 0 } } },
   ] }));
   if (/^\/v[\d.]+\/9901\/video_insights$/.test(u.pathname)) return res.end(JSON.stringify({ data: [{ name: 'blue_reels_play_count', period: 'lifetime', values: [{ value: 500 }] }] }));
+  // Báo cáo video: một lượt gọi lấy độ dài và mọi chỉ số. reelFull = false: Facebook bỏ một chỉ số, cả lượt lỗi.
+  if (/^\/v[\d.]+\/reel\d+$/.test(u.pathname) && u.searchParams.get('fields')?.startsWith('length,video_insights')) {
+    if (!reelFull) { res.statusCode = 400; return res.end('{"error":{"message":"(#100) invalid metric","code":100}}'); }
+    return res.end(JSON.stringify({ length: 20.5, video_insights: { data: Object.entries({ blue_reels_play_count: 1500, post_video_avg_time_watched: 8200, post_video_social_actions: { COMMENT: 4, SHARE: 6 }, post_video_followers: 3, fb_reels_replay_count: 90, post_video_view_time: 12300000, post_video_likes_by_reaction_type: { REACTION_LIKE: 40, REACTION_LOVE: 5 }, post_video_retention_graph: Object.fromEntries(Array.from({ length: 41 }, (_, i) => [i, Math.round((1 - i / 50) * 100) / 100])) }).map(([name, value]) => ({ name, period: 'lifetime', values: [{ value }] })) } }));
+  }
   // Số liệu clip của trang Nhóm khách: 4 chỉ số trong một lượt gọi.
   if (/^\/v[\d.]+\/reel\d+\/video_insights$/.test(u.pathname)) return res.end(JSON.stringify({ data: [
     { name: 'blue_reels_play_count', values: [{ value: 1200 }] }, { name: 'post_video_avg_time_watched', values: [{ value: 8500 }] },
@@ -621,6 +627,40 @@ assert.equal(r.status, 403, 'biên tập chỉ gắn nhãn bài của mình');
 r = await owner.req(`/api/content/${clipId}/clip`, { method: 'PATCH', body: { audience: 'vat_tu' } });
 assert.deepEqual([r.data.audience, r.data.provinces.length], ['vat_tu', 2], 'đổi nhóm vẫn giữ tỉnh');
 await owner.req('/api/styles/222', { method: 'PUT', body: { community: false } });
+// Báo cáo từng video: lượt đọc trên đã lùi về 4 chỉ số chính; đọc lại đủ chỉ số, lưu theo ngày, đúng quyền
+r = await viewer.req('/api/clips?days=30&all=1');
+assert.deepEqual([r.status, r.data.clips.length, r.data.total.views, r.data.total.hook], [200, 3, 3600, null], JSON.stringify(r.data));
+assert.ok(r.data.clips.every((c) => c.page_id === '222') && !JSON.stringify(r.data).includes('access_token'), 'chỉ Trang được giao, không lộ mã Trang');
+reelFull = true;
+r = await viewer.req(`/api/clips/${clipId}/refresh`, { method: 'POST', body: {} });
+assert.equal(r.data.skipped, true, 'vừa đọc xong thì chưa đọc lại');
+sql('UPDATE social_clip_stats SET fetched_at = fetched_at - 300');
+r = await viewer.req(`/api/clips/${clipId}/refresh`, { method: 'POST', body: {} });
+assert.deepEqual(r.data, { ok: true });
+const day0 = nowS();
+sql(`INSERT INTO social_clip_daily (content_id, day, at, views) VALUES (${clipId}, '2020-01-01', ${day0 - 86400}, 1000)`);
+r = await viewer.req(`/api/clips/${clipId}`);
+let cl = r.data.clip;
+assert.deepEqual([cl.views, cl.length_ms, cl.likes, cl.comments, cl.shares, cl.replays, cl.watched, cl.share_1k, cl.retention.length], [1500, 20500, 45, 4, 6, 90, 0.4, 4, 41], JSON.stringify(cl));
+assert.ok(cl.hook > 0.85 && cl.hook < 0.9 && cl.finish > 0.2 && cl.finish < 0.26, `${cl.hook} ${cl.finish}`);
+assert.equal(cl.reach, null, 'Facebook không cho số người xem thì để trống');
+assert.ok(!JSON.stringify(r.data).includes('access_token'));
+assert.equal(r.data.readings, 2, 'mỗi ngày giữ lần đọc đầu tiên');
+r = await viewer.req(`/api/clips/${clipId}/refresh`, { method: 'GET' });
+assert.notEqual(r.status, 200);
+r = await viewer.req('/api/clips?page_id=111');
+assert.equal(r.status, 404);
+r = await viewer.req('/api/clips/999999');
+assert.equal(r.status, 404);
+// Lịch chạy buổi sáng: đọc các clip chưa có số liệu trong ngày
+sql('DELETE FROM social_clip_daily; UPDATE social_clip_stats SET fetched_at = fetched_at - 7200');
+const cronAt = new Date(); cronAt.setUTCHours(23, 0, 0, 0);
+const cr = await fetch(`${BASE}/cdn-cgi/handler/scheduled?cron=${encodeURIComponent('0,15,45 0,22,23 * * *')}&time=${cronAt.getTime()}`);
+assert.equal(cr.status, 200, await cr.text());
+for (let i = 0; i < 20; i++) { r = await viewer.req('/api/clips?days=30&all=1'); if (r.data.clips.every((c) => c.likes === 45)) break; await new Promise((ok) => setTimeout(ok, 250)); }
+assert.ok(r.data.clips.every((c) => c.likes === 45 && c.views === 1500), JSON.stringify(r.data.clips));
+assert.deepEqual([r.data.groups.length[0].label, r.data.groups.length[0].clips, r.data.groups.hour.reduce((a, g) => a + g.clips, 0)], ['16 đến 30 giây', 3, 3]);
+step('báo cáo từng video: đủ chỉ số, lùi khi Facebook bỏ chỉ số, lưu theo ngày, lịch chạy sáng, đúng quyền');
 step('Trang cộng đồng: cảnh báo, nhãn AI, vị trí theo tỉnh, nhóm khách bắt buộc, báo cáo theo nhóm, đúng quyền');
 // Mã Trang hỏng: bài chuyển sang lỗi, có lý do
 const badEnc = await encryptSecret('ma-sai', KEY);
@@ -1947,9 +1987,9 @@ for (const [label, viewport] of [['may-tinh', { width: 1366, height: 860 }], ['d
   await page.fill('#password', NEW_ADMIN_PW);
   await page.click('button.btn');
   await page.waitForSelector('.stat');
-  for (const route of ['tong-quan', 'hop-thu', 'lich-dang', 'quy-dinh', 'fanpage', 'bai-dang', 'bao-cao', 'quang-cao', 'nguon-noi-dung', 'video-tham-khao', 'doi-thu', 'chu-de', 'tro-ly', 'kho-media', 'nhom-khach', 'anh-thanh-prompt', 'yeu-cau-thiet-ke', 'kenh-ve-tinh', 'lich-ve-tinh', 'nhan-vien', 'nhat-ky', 'ket-noi-api', 'tai-khoan']) {
+  for (const route of ['tong-quan', 'hop-thu', 'lich-dang', 'quy-dinh', 'fanpage', 'bai-dang', 'bao-cao', 'bao-cao-video', 'quang-cao', 'nguon-noi-dung', 'video-tham-khao', 'doi-thu', 'chu-de', 'tro-ly', 'kho-media', 'nhom-khach', 'anh-thanh-prompt', 'yeu-cau-thiet-ke', 'kenh-ve-tinh', 'lich-ve-tinh', 'nhan-vien', 'nhat-ky', 'ket-noi-api', 'tai-khoan']) {
     await page.goto(`${BASE}/#/${route}`);
-    await page.waitForTimeout(['bai-dang', 'lich-dang', 'quang-cao', 'bao-cao', 'nguon-noi-dung', 'video-tham-khao', 'doi-thu', 'chu-de', 'tro-ly', 'kho-media', 'nhom-khach', 'yeu-cau-thiet-ke', 'kenh-ve-tinh', 'lich-ve-tinh'].includes(route) ? 1200 : 500);
+    await page.waitForTimeout(['bai-dang', 'lich-dang', 'quang-cao', 'bao-cao', 'bao-cao-video', 'nguon-noi-dung', 'video-tham-khao', 'doi-thu', 'chu-de', 'tro-ly', 'kho-media', 'nhom-khach', 'yeu-cau-thiet-ke', 'kenh-ve-tinh', 'lich-ve-tinh'].includes(route) ? 1200 : 500);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     assert.ok(overflow <= 1, `${label} ${route}: tràn ngang ${overflow}px`);
     await page.screenshot({ path: `test-output/${label}-${route}.png`, fullPage: true });
