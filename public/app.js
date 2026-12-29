@@ -138,6 +138,7 @@ function navItems() {
     ...(staff ? [{ r: 'kenh-ve-tinh', label: 'Các kênh vệ tinh', ic: 'sat', sec: 'Kênh vệ tinh' }, { r: 'lich-ve-tinh', label: 'Lịch video vệ tinh', ic: 'cal', sec: 'Kênh vệ tinh' }, { r: 'nhom-khach', label: 'Nhóm khách xem clip', ic: 'users', sec: 'Kênh vệ tinh' }] : []),
     { r: 'bai-dang', label: 'Bài đăng', ic: 'post', sec: 'Hiệu quả' },
     { r: 'bao-cao', label: 'Báo cáo', ic: 'report', sec: 'Hiệu quả' },
+    ...(staff ? [{ r: 'bao-cao-video', label: 'Báo cáo video', ic: 'play', sec: 'Hiệu quả' }] : []),
     ...(staff ? [{ r: 'doi-thu', label: 'Theo dõi đối thủ', ic: 'spy', sec: 'Hiệu quả' }] : []),
     ...(mgr ? [{ r: 'quang-cao', label: 'Quảng cáo', ic: 'ads', sec: 'Hiệu quả' }] : []),
     { r: 'fanpage', label: 'Fanpage', ic: 'pages', sec: 'Quản trị' },
@@ -970,7 +971,7 @@ async function viewAudiences() {
         <table class="cards rep">${head('Nhóm khách')}<th></th></tr></thead><tbody>${d.groups.filter((g) => g.key || g.clips).map((g) => `${line(g, `<b>${esc(g.label)}</b>`)}<td>${g.clips && g.key ? `<button class="btn ghost sm" data-copy="${g.key}">Sao chép mã clip</button>` : ''}</td></tr>`).join('')}</tbody></table>
         <p class="muted small">Dùng mã clip: trong Trình quản lý quảng cáo, tạo Đối tượng tùy chỉnh từ nguồn Video, chọn lọc theo mã video rồi dán vào. Lượt xem là số lần phát, một người có thể xem nhiều lần. Dấu – là Facebook chưa cho số liệu.</p></div>
       ${d.provinces.length ? `<details class="card" style="margin-top:16px"><summary><b>Theo tỉnh được nhắc trong clip</b></summary><table class="cards rep">${head('Tỉnh, thành')}</tr></thead><tbody>${d.provinces.map((g) => `${line(g, esc(g.name))}</tr>`).join('')}</tbody></table><p class="muted small">Đây là nơi clip nói tới, không phải nơi ở của người xem. Clip nhắc nhiều tỉnh được tính cho từng tỉnh.</p></details>` : ''}
-      <div class="card" style="margin-top:16px"><h2 style="margin-top:0">Từng clip</h2><div class="audclips">${d.clips.map((c) => `<div class="audclip"><div class="grow"><div class="ellipsis"><b>${esc(c.message.split('\n')[0] || 'Clip không có chú thích')}</b></div>
+      <div class="card" style="margin-top:16px"><h2 style="margin-top:0">Từng clip</h2><div class="audclips">${d.clips.map((c) => `<div class="audclip"><div class="grow"><div class="ellipsis"><a href="#/bao-cao-video?id=${c.id}"><b>${esc(c.message.split('\n')[0] || 'Clip không có chú thích')}</b></a></div>
           <div class="muted small">${esc(c.page_name)} · ${fmtTime(c.at)} · ${numOr(c.views)} lượt xem · ${secs(c.avg_ms)}${c.provinces.length ? ` · ${esc(c.provinces.join(', '))}` : ''}</div>${c.error ? `<div class="small" style="color:var(--danger)">Chưa đọc được số liệu: ${esc(c.error)}</div>` : ''}</div>
         <select data-tag="${c.id}" aria-label="Nhóm khách của clip" ${c.can_tag ? '' : 'disabled'}><option value="">Chưa chọn nhóm</option>${Object.entries(d.audiences).map(([k, l]) => `<option value="${k}" ${c.audience === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>`).join('')}</div>${d.truncated ? '<p class="muted small">Chỉ hiện 500 clip mới nhất. Chọn từng Fanpage hoặc khoảng ngắn hơn để xem đủ.</p>' : ''}</div>`;
     box.querySelectorAll('[data-copy]').forEach((b) => (b.onclick = async () => {
@@ -994,6 +995,150 @@ async function viewAudiences() {
     }
     st.textContent = '';
   } catch (e) { if (!e.stale) st.textContent = `Chưa đọc được số liệu mới: ${e.message}`; }
+}
+
+// ---------- Báo cáo từng video ----------
+const vrState = { page: '', days: 90, sort: 'views', by: 'hour' };
+const pct = (n) => (n === null || n === undefined ? '–' : `${(n * 100).toLocaleString('vi-VN', { maximumFractionDigits: 0 })}%`);
+const dec1 = (n) => (n === null || n === undefined ? '–' : n.toLocaleString('vi-VN', { maximumFractionDigits: 1 }));
+const dayVN = (d) => d.split('-').reverse().slice(0, 2).join('/');
+const hoursOf = (ms) => (ms === null || ms === undefined ? '–' : ms < 3600000 ? `${fmtNum(Math.round(ms / 60000))} phút` : `${dec1(ms / 3600000)} giờ`);
+const VID_SORT = { views: 'Lượt xem', at: 'Mới đăng', hook: 'Còn xem sau 3 giây', watched: 'Phần clip được xem', finish: 'Xem gần hết', share_1k: 'Chia sẻ trên 1.000 lượt xem', follows: 'Theo dõi mới' };
+const VID_BY = { hour: 'Giờ đăng', length: 'Độ dài', audience: 'Nhóm khách', province: 'Tỉnh nhắc trong clip' };
+const statBox = (label, val, sub = '') => `<div class="card stat"><div class="muted small">${label}</div><div class="n">${val}</div>${sub ? `<div class="muted small">${sub}</div>` : ''}</div>`;
+
+// Cột lượt xem tăng thêm mỗi ngày: chạm hoặc rê chuột để xem số của từng ngày.
+function growthChart(list) {
+  if (!list.length) return '<p class="muted small" style="margin:0">Hệ thống lưu số liệu mỗi sáng. Biểu đồ hiện sau khi có số của 2 buổi sáng.</p>';
+  const max = Math.max(...list.map((d) => d.views), 1); const top = list.reduce((a, d) => (d.views > a.views ? d : a));
+  return `<div class="vread small" aria-live="polite">Cao nhất: <b>${fmtNum(top.views)}</b> lượt xem ngày ${dayVN(top.day)}</div>
+    <div class="vbw" style="max-width:${list.length * 50}px"><div class="vbars">${list.map((d) => `<button type="button" data-tip="Ngày ${dayVN(d.day)}: ${fmtNum(d.views)} lượt xem" aria-label="Ngày ${dayVN(d.day)}: ${fmtNum(d.views)} lượt xem"><i style="height:${Math.max(d.views ? 2 : 0, (d.views / max) * 100)}%"></i></button>`).join('')}</div>
+    <div class="row between muted small"><span>${dayVN(list[0].day)}</span>${list.length > 1 ? `<span>${dayVN(list[list.length - 1].day)}</span>` : ''}</div></div>`;
+}
+function wireGrowth(root) {
+  root.querySelectorAll('.vbars').forEach((b) => {
+    const out = b.parentElement.previousElementSibling; const base = out.innerHTML;
+    b.querySelectorAll('button').forEach((x) => { const on = () => { out.textContent = x.dataset.tip; }; x.onpointerenter = on; x.onfocus = on; x.onclick = on; });
+    b.onpointerleave = (e) => { if (e.pointerType === 'mouse') out.innerHTML = base; };
+  });
+}
+
+// Đường giữ chân người xem theo thời gian clip; đường đứt là trung bình các clip khác của Trang.
+function retentionChart(c, avg) {
+  const W = 640; const H = 220; const s = (c.length_ms || 0) / 1000;
+  const top = Math.max(1, ...c.retention.map((p) => p[1]), ...(avg || []).map((p) => p[1]));
+  const X = (p) => Math.round(p * W * 10) / 10; const Y = (v) => Math.round((H - (v / top) * H) * 10) / 10;
+  const path = (pts) => pts.map((p, i) => `${i ? 'L' : 'M'}${X(p[0])} ${Y(p[1])}`).join('');
+  return `<div class="vread small" id="rtread" aria-live="polite"></div>
+    <div class="vline" id="rtc"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Biểu đồ tỷ lệ người còn xem theo thời gian clip">
+      ${[0.25, 0.5, 0.75, 1].map((g) => `<line class="g" x1="0" x2="${W}" y1="${Y(g)}" y2="${Y(g)}"/>`).join('')}
+      <path class="a" d="${path(c.retention)}L${X(c.retention[c.retention.length - 1][0])} ${H}L0 ${H}Z"/>${avg ? `<path class="v" d="${path(avg)}"/>` : ''}<path class="l" d="${path(c.retention)}"/></svg>
+      ${[0.5, 1].map((g) => `<span class="yl" style="top:${(Y(g) / H) * 100}%">${g * 100}%</span>`).join('')}<i class="cur" hidden></i></div>
+    <div class="row between muted small"><span>0 giây</span><span>${s ? `${dec1(s / 2)} giây` : 'Giữa clip'}</span><span>${s ? `${dec1(s)} giây` : 'Cuối clip'}</span></div>
+    <div class="vkey small"><span><i></i>Clip này</span>${avg ? '<span><i class="v"></i>Trung bình các clip khác của Trang</span>' : ''}</div>`;
+}
+function wireRetention(root, c, avg) {
+  const box = root.querySelector('#rtc'); if (!box) return;
+  const out = root.querySelector('#rtread'); const cur = box.querySelector('.cur'); const s = (c.length_ms || 0) / 1000;
+  const val = (pts, p) => { const i = pts.findIndex((x) => x[0] >= p); if (i <= 0) return pts[i < 0 ? pts.length - 1 : 0][1]; const a = pts[i - 1]; const b = pts[i]; return a[1] + ((b[1] - a[1]) * (p - a[0])) / (b[0] - a[0]); };
+  const base = 'Chạm vào biểu đồ để xem tỷ lệ ở từng giây.'; out.textContent = base;
+  const move = (e) => {
+    const r = box.getBoundingClientRect(); const p = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+    cur.hidden = false; cur.style.left = `${p * 100}%`;
+    out.innerHTML = `${s ? `Giây ${dec1(p * s)}` : `${pct(p)} clip`}: còn <b>${pct(val(c.retention, p))}</b>${avg ? `, trung bình Trang ${pct(val(avg, p))}` : ''}`;
+  };
+  box.onpointermove = move; box.onpointerdown = move;
+  box.onpointerleave = (e) => { if (e.pointerType === 'mouse') { cur.hidden = true; out.textContent = base; } };
+}
+
+async function viewVideoReport() {
+  layout('bao-cao-video', 'Báo cáo video', 'Clip Reels đăng từ FarmBase Social: người xem ở lại bao lâu, clip nào được chia sẻ, giờ và độ dài nào tốt hơn', '<div class="muted">Đang tải…</div>');
+  const v = document.getElementById('view'); const seq = navSeq;
+  const qs = () => `days=${vrState.days}&all=1${vrState.page ? `&page_id=${encodeURIComponent(vrState.page)}` : ''}`;
+  let d;
+  try { d = await api(`/api/clips?${qs()}`); } catch (e) { if (!e.stale) v.innerHTML = `<div class="alert err">${esc(e.message)}</div>`; return; }
+  v.innerHTML = `<div class="card filters f3">
+      <div><label for="vpg">Fanpage</label><select id="vpg"><option value="">Mọi Fanpage</option>${d.pages.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select></div>
+      <div><label for="vdays">Clip đăng trong</label><select id="vdays">${[7, 30, 90, 365].map((n) => `<option value="${n}">${n} ngày</option>`).join('')}</select></div></div>
+    <div id="vst" class="muted small" role="status"></div><div id="vbox"></div>`;
+  const pg = v.querySelector('#vpg'); const dy = v.querySelector('#vdays');
+  pg.value = vrState.page; dy.value = String(vrState.days);
+  pg.onchange = () => { vrState.page = pg.value; viewVideoReport(); };
+  dy.onchange = () => { vrState.days = Number(dy.value); viewVideoReport(); };
+  const box = v.querySelector('#vbox');
+  const rank = () => [...d.clips].sort((a, b) => (b[vrState.sort] ?? -1) - (a[vrState.sort] ?? -1));
+  const drawRank = () => {
+    box.querySelector('#vrank').innerHTML = `<table class="cards rep"><thead><tr><th>Clip</th><th>Lượt xem</th><th>Còn xem sau 3 giây</th><th>Phần clip được xem</th><th>Xem gần hết</th><th>Chia sẻ/1.000</th><th>Theo dõi mới</th></tr></thead><tbody>${rank().map((c) => `<tr><td class="vname"><a href="#/bao-cao-video?id=${c.id}"><b>${esc(c.title || 'Clip không có chú thích')}</b></a><div class="muted small">${esc(c.page_name)} · ${fmtTime(c.at)}${c.length_ms ? ` · dài ${dec1(c.length_ms / 1000)} giây` : ''}</div>${c.error ? `<div class="small verr">Chưa đọc được số liệu: ${esc(c.error)}</div>` : ''}</td>
+      <td data-l="Lượt xem">${numOr(c.views)}</td><td data-l="Còn xem sau 3 giây">${pct(c.hook)}</td><td data-l="Phần clip được xem">${pct(c.watched)}</td><td data-l="Xem gần hết">${pct(c.finish)}</td><td data-l="Chia sẻ/1.000">${dec1(c.share_1k)}</td><td data-l="Theo dõi mới">${numOr(c.follows)}</td></tr>`).join('')}</tbody></table>`;
+  };
+  const drawBy = () => {
+    const g = d.groups[vrState.by];
+    box.querySelector('#vcmp').innerHTML = g.length ? `<table class="cards rep"><thead><tr><th>${VID_BY[vrState.by]}</th><th>Số clip</th><th>Lượt xem mỗi clip</th><th>Còn xem sau 3 giây</th><th>Phần clip được xem</th><th>Chia sẻ/1.000</th></tr></thead><tbody>${g.map((x) => `<tr><td><b>${esc(x.label)}</b>${x.measured < 3 ? ' <span class="badge warn">Ít clip</span>' : ''}</td><td data-l="Số clip">${fmtNum(x.clips)}</td><td data-l="Lượt xem mỗi clip">${numOr(x.views)}</td><td data-l="Còn xem sau 3 giây">${pct(x.hook)}</td><td data-l="Phần clip được xem">${pct(x.watched)}</td><td data-l="Chia sẻ/1.000">${dec1(x.share_1k)}</td></tr>`).join('')}</tbody></table>
+      <p class="muted small" style="margin-bottom:0">Nhóm có dưới 3 clip chưa đủ để kết luận. Clip mới đăng còn ít thời gian nên lượt xem thường thấp hơn.</p>` : `<p class="muted small" style="margin:0">Chưa có dữ liệu để so sánh theo ${VID_BY[vrState.by].toLowerCase()}.</p>`;
+  };
+  const draw = () => {
+    if (!d.clips.length) { box.innerHTML = '<div class="card" style="margin-top:16px"><p style="margin:0">Chưa có Reels nào đăng từ FarmBase Social trong khoảng này.</p></div>'; return; }
+    const t = d.total;
+    box.innerHTML = `<div class="kpis vkpis">${statBox('Lượt xem', numOr(t.views), `${fmtNum(t.clips)} clip`)}${statBox('Tổng thời gian xem', hoursOf(t.watch_ms))}${statBox('Còn xem sau 3 giây', pct(t.hook), 'trung bình mỗi clip')}${statBox('Phần clip được xem', pct(t.watched), `trung bình ${secs(t.avg_ms)}`)}${statBox('Chia sẻ', numOr(t.shares), `${numOr(t.comments)} bình luận, ${numOr(t.likes)} thích`)}${statBox('Theo dõi mới', numOr(t.follows))}</div>
+      <div class="card"><h2>Lượt xem tăng thêm mỗi ngày</h2>${growthChart(d.growth)}</div>
+      <div class="card" style="margin-top:16px"><div class="row between vhead"><h2>Xếp hạng clip</h2><div class="row"><select id="vsort" class="sm" aria-label="Xếp theo">${Object.entries(VID_SORT).map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select><button class="btn ghost sm" id="vcsv">Tải bảng Excel</button></div></div><div id="vrank"></div></div>
+      <div class="card" style="margin-top:16px"><div class="row between vhead"><h2>So sánh</h2><select id="vby" class="sm" aria-label="So sánh theo">${Object.entries(VID_BY).map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></div><div id="vcmp"></div></div>
+      <p class="muted small">Lượt xem là số lần phát, không tính xem lại. "Phần clip được xem" là thời gian xem trung bình chia cho độ dài clip. Dấu – là Facebook chưa cho số liệu.</p>`;
+    const so = box.querySelector('#vsort'); so.value = vrState.sort; so.onchange = () => { vrState.sort = so.value; drawRank(); };
+    const by = box.querySelector('#vby'); by.value = vrState.by; by.onchange = () => { vrState.by = by.value; drawBy(); };
+    box.querySelector('#vcsv').onclick = () => {
+      // Ô bắt đầu bằng = + - @ bị Excel hiểu là công thức: thêm dấu nháy đơn.
+      const cell = (x) => { let s = x === null || x === undefined ? '' : String(x); if (typeof x === 'string' && /^[=+\-@\t]/.test(s)) s = `'${s}`; return `"${s.replace(/"/g, '""')}"`; };
+      const p2 = (x) => (x === null || x === undefined ? '' : Math.round(x * 100));
+      const lines = [['Clip', 'Fanpage', 'Giờ đăng', 'Độ dài (giây)', 'Lượt xem', 'Xem lại', 'Xem trung bình (giây)', 'Phần clip được xem (%)', 'Còn xem sau 3 giây (%)', 'Xem gần hết (%)', 'Thích', 'Bình luận', 'Chia sẻ', 'Theo dõi mới', 'Nhóm khách', 'Tỉnh', 'Liên kết'], ...rank().map((c) => [c.title, c.page_name, fmtTime(c.at), c.length_ms ? Math.round(c.length_ms / 1000) : '', c.views, c.replays, c.avg_ms === null ? '' : Math.round(c.avg_ms / 1000), p2(c.watched), p2(c.hook), p2(c.finish), c.likes, c.comments, c.shares, c.follows, c.audience_label || '', c.provinces.join(', '), `https://www.facebook.com/reel/${c.fb_post_id}`])].map((r) => r.map(cell).join(','));
+      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' })); a.download = `bao-cao-video-${vrState.days}-ngay.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    };
+    drawRank(); drawBy(); wireGrowth(box);
+  };
+  draw();
+  const st = v.querySelector('#vst');
+  try {
+    for (let i = 0, left = d.stale; left && i < 5; i++) {
+      st.textContent = `Đang đọc số liệu mới từ Facebook, còn ${left} clip…`;
+      const r = await api(`/api/audiences/refresh?${qs()}`, { method: 'POST' });
+      if (seq !== navSeq) return;
+      left = r.left; d = await api(`/api/clips?${qs()}`); draw();
+      if (!r.done) break;
+    }
+    st.textContent = '';
+  } catch (e) { if (!e.stale) st.textContent = `Chưa đọc được số liệu mới: ${e.message}`; }
+}
+
+async function viewVideoDetail(id) {
+  layout('bao-cao-video', 'Chi tiết video', '', '<div class="muted">Đang tải…</div>', '<a class="btn ghost" href="#/bao-cao-video">Tất cả video</a>');
+  const v = document.getElementById('view'); const seq = navSeq; const url = `/api/clips/${encodeURIComponent(id)}`;
+  let d;
+  try { d = await api(url); } catch (e) { if (!e.stale) v.innerHTML = `<div class="alert err">${esc(e.message)}</div>`; return; }
+  const draw = (note = '') => {
+    const c = d.clip; const a = d.page_avg;
+    // So với trung bình các clip khác của Trang; chênh dưới 10% coi như ngang nhau.
+    const cmp = (x, y, f) => { if (!a || x === null || x === undefined || !y) return ''; const r = x / y; return `${r >= 1.1 ? '▲ cao hơn' : r <= 0.9 ? '▼ thấp hơn' : 'ngang'} trung bình (${f(y)})`; };
+    const tips = [];
+    if (a && c.hook !== null && a.hook && c.hook < a.hook * 0.9) tips.push('Mở đầu giữ người xem kém hơn các clip khác. Clip sau nên vào thẳng câu hỏi hoặc hình ảnh chính trong 3 giây đầu.');
+    if (a && c.hook !== null && a.hook && c.hook >= a.hook * 1.1) tips.push('Mở đầu giữ người xem tốt hơn các clip khác, nên dùng lại cách mở này.');
+    if (c.drop) tips.push(`Sau phần mở đầu, người xem rời đi nhiều nhất ở giây ${dec1(c.drop.from)} đến ${dec1(c.drop.to)} (mất ${pct(c.drop.lost)} số lượt xem). Nên xem lại đoạn này.`);
+    if (a && c.share_1k !== null && a.share_1k && c.share_1k >= a.share_1k * 1.3) tips.push('Clip được chia sẻ nhiều hơn hẳn. Chủ đề này đáng làm thêm tập.');
+    v.innerHTML = `<div class="card"><h2 style="margin-bottom:4px">${esc(c.title || 'Clip không có chú thích')}</h2><div class="muted small">${esc(c.page_name)} · đăng ${fmtTime(c.at)}${c.length_ms ? ` · dài ${dec1(c.length_ms / 1000)} giây` : ''}${c.audience_label ? ` · ${esc(c.audience_label)}` : ''}${c.provinces.length ? ` · ${esc(c.provinces.join(', '))}` : ''}</div>
+        <div class="row" style="margin-top:10px"><a class="btn ghost sm" href="${esc(c.link)}" target="_blank" rel="noopener">Xem trên Facebook</a><button class="btn ghost sm" id="vre">Đọc lại số liệu</button><span class="muted small" id="vnote" role="status">${esc(note || (c.fetched_at ? `Số liệu lúc ${fmtTime(c.fetched_at)}` : 'Chưa có số liệu'))}</span></div>${c.error ? `<div class="alert err small" style="margin:10px 0 0">Lần đọc gần nhất bị lỗi: ${esc(c.error)}</div>` : ''}</div>
+      <div class="kpis vkpis">${statBox('Lượt xem', numOr(c.views), Date.now() / 1000 - c.at < 3 * 86400 ? 'clip mới đăng, chưa so sánh' : cmp(c.views, a?.views, fmtNum))}${c.reach !== null ? statBox('Số người xem', numOr(c.reach)) : ''}${statBox('Còn xem sau 3 giây', pct(c.hook), cmp(c.hook, a?.hook, pct))}${statBox('Xem trung bình', secs(c.avg_ms), c.watched === null ? '' : `${pct(c.watched)} độ dài clip`)}${statBox('Xem gần hết clip', pct(c.finish), cmp(c.finish, a?.finish, pct))}${statBox('Chia sẻ', numOr(c.shares), c.share_1k === null ? '' : `${dec1(c.share_1k)} trên 1.000 lượt xem`)}${statBox('Bình luận', numOr(c.comments))}${statBox('Thích', numOr(c.likes))}${statBox('Theo dõi mới', numOr(c.follows))}${statBox('Lượt xem lại', numOr(c.replays), c.watch_ms === null ? '' : `tổng ${hoursOf(c.watch_ms)} xem`)}</div>
+      ${tips.length ? `<div class="card"><h2>Nhận xét</h2><ul class="vtips">${tips.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
+      <div class="card" style="margin-top:16px"><h2>Người xem ở lại đến đâu</h2>${c.retention ? `${retentionChart(c, d.page_curve)}<details class="small" style="margin-top:8px"><summary>Xem dạng bảng</summary><table class="vtable"><thead><tr><th>Thời điểm</th><th>Còn xem</th></tr></thead><tbody>${c.retention.map((p) => `<tr><td>${c.length_ms ? `${dec1((p[0] * c.length_ms) / 1000)} giây` : pct(p[0])}</td><td>${pct(p[1])}</td></tr>`).join('')}</tbody></table></details>` : '<p class="muted small" style="margin:0">Facebook chưa cho biểu đồ này, thường vì clip còn ít lượt xem.</p>'}</div>
+      <div class="card" style="margin-top:16px"><h2>Lượt xem tăng thêm mỗi ngày</h2>${growthChart(d.growth)}</div>
+      ${a ? '' : '<p class="muted small">Trang cần thêm ít nhất 3 clip khác có số liệu trong 90 ngày để so sánh với trung bình.</p>'}`;
+    wireGrowth(v); if (c.retention) wireRetention(v, c, d.page_curve);
+    v.querySelector('#vre').onclick = refresh;
+  };
+  const refresh = async () => {
+    v.querySelector('#vre').disabled = true; v.querySelector('#vnote').textContent = 'Đang đọc số liệu mới từ Facebook…';
+    try { const r = await api(`${url}/refresh`, { method: 'POST' }); if (seq !== navSeq) return; d = await api(url); draw(r.skipped ? 'Vừa đọc cách đây chưa tới 2 phút' : ''); } catch (e) { if (!e.stale && seq === navSeq) draw(`Chưa đọc được số liệu mới: ${e.message}`); }
+  };
+  draw();
+  if (d.stale) await refresh();
 }
 
 // ---------- Hộp thư ----------
@@ -3997,6 +4142,7 @@ async function render() {
       case 'fanpage': return await viewPages(q);
       case 'bai-dang': return await viewPosts(q);
       case 'bao-cao': return await viewReport();
+      case 'bao-cao-video': return me.role === 'agent' ? go('tong-quan') : q.get('id') ? await viewVideoDetail(q.get('id')) : await viewVideoReport();
       case 'video-tham-khao': return me.role !== 'agent' ? await viewVideos() : go('tong-quan');
       case 'doi-thu': return me.role !== 'agent' ? await viewCompetitors() : go('tong-quan');
       case 'kenh-ve-tinh': return me.role === 'agent' ? go('tong-quan') : q.get('id') ? await viewSatChannel(q.get('id')) : await viewSatellite();
