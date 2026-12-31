@@ -321,6 +321,13 @@ export async function revoke(request, env) {
 }
 
 // Xác thực mã truy cập Claude cho /api/mcp, /api/v1/*: trả dòng kết nối (như mã API) hoặc lỗi 401.
+// Ngắt mọi kết nối Claude của một tài khoản (đăng xuất mọi thiết bị, đổi mật khẩu). Trả số kết nối đã ngắt.
+export async function revokeUserGrants(env, userId) {
+  const { results } = await env.DB.prepare("UPDATE social_api_keys SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL AND scope IN ('oauth_read','oauth_write') RETURNING id").bind(now(), userId).all();
+  if (results.length) await env.DB.prepare("DELETE FROM social_oauth_tokens WHERE grant_id IN (SELECT id FROM social_api_keys WHERE user_id = ? AND scope IN ('oauth_read','oauth_write'))").bind(userId).run();
+  return results.length;
+}
+
 export async function oauthKeyRow(env, bearer) {
   // Một câu truy vấn: mã còn hạn, kết nối chưa ngắt, người cấp còn là Chủ hệ thống, và cờ bật/tắt (on).
   const row = await env.DB.prepare(

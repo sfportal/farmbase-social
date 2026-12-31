@@ -228,6 +228,7 @@ function passwordForm(forced) {
     <label for="nw">Mật khẩu mới</label><input id="nw" type="password" autocomplete="new-password" aria-describedby="hint">
     <div id="hint" class="muted small" style="margin-top:4px">Ít nhất 10 ký tự, có cả chữ và số.</div>
     <label for="nw2">Nhập lại mật khẩu mới</label><input id="nw2" type="password" autocomplete="new-password">
+    ${forced ? '' : '<p class="muted small" style="margin-top:10px">Sau khi đổi, các thiết bị khác phải đăng nhập lại và các kết nối Claude của tài khoản này bị ngắt.</p>'}
     <div id="msg"></div>
     <button class="btn ${forced ? 'block' : ''}" style="margin-top:18px">Đổi mật khẩu</button>
   </form>`;

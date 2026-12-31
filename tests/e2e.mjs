@@ -1625,6 +1625,15 @@ step('lịch đăng: gửi duyệt, từ chối, duyệt đăng ảnh, chọn Tr
   assert.equal((await mcp(t2.access_token, 'tools/list')).status, 401, 'đăng xuất mọi thiết bị thì ngắt kết nối Claude của tài khoản đó');
   assert.equal((await form({ grant_type: 'refresh_token', refresh_token: t2.refresh_token })).data.error, 'invalid_grant');
   assert.equal((await mcp(tOwn.access_token, 'tools/list')).status, 200, 'không ảnh hưởng kết nối của Chủ hệ thống khác');
+  // Đổi mật khẩu cũng ngắt kết nối Claude của tài khoản đó
+  await own2.req('/api/auth/login', { method: 'POST', body: { email: 'chu2-oauth@example.test', password: 'ChuHai-OAuth-2026' } });
+  const z3 = authQ();
+  r = await own2.req('/api/oauth/approve', { method: 'POST', body: { params: Object.fromEntries(z3.q), password: 'ChuHai-OAuth-2026' } });
+  const t3 = (await form({ grant_type: 'authorization_code', code: new URL(r.data.redirect).searchParams.get('code'), client_id: clientId, redirect_uri: CB, code_verifier: z3.p.verifier })).data;
+  assert.equal((await mcp(t3.access_token, 'tools/list')).status, 200);
+  assert.equal((await own2.req('/api/auth/change-password', { method: 'POST', body: { current_password: 'ChuHai-OAuth-2026', new_password: 'ChuHai-OAuth-2027' } })).status, 200);
+  assert.equal((await mcp(t3.access_token, 'tools/list')).status, 401, 'đổi mật khẩu thì ngắt kết nối Claude');
+  assert.equal((await mcp(tOwn.access_token, 'tools/list')).status, 200);
   // Đăng ký dồn dập: tối đa 30 ứng dụng mới mỗi giờ
   let lastReg = 0;
   for (let i = 0; i < 32 && lastReg !== 429; i++) lastReg = (await jpost('/api/oauth/register', { redirect_uris: [CB] })).status;
