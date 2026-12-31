@@ -205,9 +205,11 @@ async function convMessages(env, convId, after, limit) {
 const NOTE = 'Bài chưa đăng: nhân sự xem và duyệt trên FarmBase Social (Lịch đăng); khi duyệt, Facebook tự đăng đúng giờ hẹn.';
 
 const OPS = {
-  async list_pages(env, user) {
+  async list_pages(env, user, a = {}) {
     if (!user.api_pages.length) return { pages: [] };
-    const { results } = await env.DB.prepare(`SELECT id, name, picture_url, status FROM social_pages WHERE id IN (${marks(user.api_pages)}) ORDER BY name`).bind(...user.api_pages).all();
+    // MCP bỏ picture_url (link ảnh Facebook dài khoảng 600 ký tự mỗi Trang, Claude không cần); REST giữ nguyên.
+    const cols = a.__mcp ? 'id, name, status' : 'id, name, picture_url, status';
+    const { results } = await env.DB.prepare(`SELECT ${cols} FROM social_pages WHERE id IN (${marks(user.api_pages)}) ORDER BY name`).bind(...user.api_pages).all();
     return { pages: results };
   },
   async list_posts(env, user, a, request) {
