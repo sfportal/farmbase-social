@@ -48,6 +48,7 @@ export async function anyConnector(env) {
   return Object.values((await aiRoute(env)).groups).includes('connector');
 }
 
+export const MAX_OPEN = 100;
 export const isQueued = (e) => e?.code === 'ai_queued';
 function queued(bg) {
   return new HttpError(409, bg
@@ -67,6 +68,9 @@ export async function viaConnector(env, { task, system, prompt, maxTokens }) {
   const ctx = aiCtx.getStore() || {};
   const bg = AI_GROUPS.find((g) => g.key === grp)?.bg && !!ctx.replay;
   if (!row || row.status === 'huy' || row.status === 'het') {
+    // Chặn dồn việc (bấm liên tục, lỗi lặp): tối đa MAX_OPEN việc chờ Claude cùng lúc.
+    const open = await env.DB.prepare("SELECT COUNT(*) AS n FROM social_ai_jobs WHERE status IN ('moi','nhan')").first();
+    if (open.n >= MAX_OPEN) throw new HttpError(429, `Đang có ${open.n} việc chờ Claude, vui lòng nhờ Claude làm bớt hoặc hủy bớt trên trang Thiết lập AI`, 'ai_jobs_full');
     const t = now();
     await env.DB.prepare(`INSERT INTO social_ai_jobs (key, task, grp, page_id, system, prompt, max_tokens, replay, status, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'moi', ?)
