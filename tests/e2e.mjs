@@ -1452,7 +1452,7 @@ step('lịch đăng: gửi duyệt, từ chối, duyệt đăng ảnh, chọn Tr
   assert.equal((await jpost('/api/oauth/register', { redirect_uris: [CB] })).status, 403, 'tắt thì không đăng ký ứng dụng');
   let x = await raw('/api/mcp', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
   assert.equal(x.status, 401); assert.equal(x.headers.get('www-authenticate'), null);
-  assert.equal((await form({ grant_type: 'refresh_token', refresh_token: 'fbr_x' })).data.error, 'invalid_grant');
+  assert.equal((await form({ grant_type: 'refresh_token', refresh_token: 'fbr_x' })).status, 503);
   assert.equal((await mgr.req('/api/claude-oauth')).status, 403, 'chỉ Chủ hệ thống xem');
   assert.equal((await mgr.req('/api/claude-oauth', { method: 'PUT', body: { enabled: true } })).status, 403, 'chỉ Chủ hệ thống bật');
   assert.equal((await owner.req('/api/claude-oauth', { method: 'PUT', body: { enabled: true }, origin: false })).status, 403, 'bật phải từ chính trang (CSRF)');
@@ -1560,17 +1560,23 @@ step('lịch đăng: gửi duyệt, từ chối, duyệt đăng ảnh, chọn Tr
   assert.equal((await mcp(tok.access_token, 'tools/list')).status, 401, 'mã truy cập cũ hết hiệu lực sau khi làm mới');
   assert.equal((await mcp(tok2.access_token, 'tools/list')).status, 200);
   assert.equal((await form({ grant_type: 'refresh_token', refresh_token: tok.refresh_token })).data.error, 'invalid_grant', 'mã làm mới cũ');
-  assert.equal((await mcp(tok2.access_token, 'tools/list')).status, 401, 'dùng lại mã làm mới cũ thì ngắt cả kết nối');
+  assert.equal((await mcp(tok2.access_token, 'tools/list')).status, 200, 'dùng lại trong 10 giây (Claude làm mới song song) chưa ngắt kết nối');
+  sql('UPDATE social_oauth_tokens SET used_at = used_at - 60 WHERE used_at IS NOT NULL');
+  assert.equal((await form({ grant_type: 'refresh_token', refresh_token: tok.refresh_token })).data.error, 'invalid_grant');
+  assert.equal((await mcp(tok2.access_token, 'tools/list')).status, 401, 'dùng lại mã làm mới cũ sau 10 giây thì ngắt cả kết nối');
 
   // Tắt chung: mọi kết nối ngừng ngay; bật lại thì chạy tiếp. Ngắt từng kết nối, Claude tự thu hồi (RFC 7009).
   tok = await connect({ scope: 'read' });
   r = await owner.req('/api/claude-oauth', { method: 'PUT', body: { enabled: false } });
   x = await mcp(tok.access_token, 'tools/list');
   assert.equal(x.status, 401); assert.equal(x.data.code, 'oauth_off');
-  assert.equal((await form({ grant_type: 'refresh_token', refresh_token: tok.refresh_token })).data.error, 'invalid_grant');
+  x = await form({ grant_type: 'refresh_token', refresh_token: tok.refresh_token });
+  assert.equal(x.status, 503, 'tạm tắt: không báo invalid_grant để Claude không bỏ kết nối'); assert.equal(x.data.error, 'temporarily_unavailable');
   assert.equal((await owner.req(`/api/oauth/request?${authQ().q}`)).data.code, 'oauth_off');
   await owner.req('/api/claude-oauth', { method: 'PUT', body: { enabled: true } });
   assert.equal((await mcp(tok.access_token, 'tools/list')).status, 200, 'bật lại thì kết nối cũ chạy tiếp');
+  x = await form({ grant_type: 'refresh_token', refresh_token: tok.refresh_token });
+  assert.equal(x.status, 200, 'mã làm mới vẫn dùng được sau khi bật lại'); tok = x.data;
   r = await owner.req('/api/claude-oauth');
   const live = r.data.items.filter((k) => !k.revoked_at);
   assert.equal(live.length, 1); assert.equal(live[0].redirect_host, 'claude.ai'); assert.ok(live[0].last_used_at);

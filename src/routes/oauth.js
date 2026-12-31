@@ -257,7 +257,8 @@ const scopeText = async (env, g) => {
 
 // POST /api/oauth/token: đổi mã cấp quyền (PKCE) hoặc mã làm mới lấy mã truy cập.
 export async function token(request, env) {
-  if (!(await oauthCfg(env)).enabled) return oerr('invalid_grant', 'Kết nối Claude đang tắt');
+  // Đang tắt tạm: trả 503 thay cho invalid_grant, để Claude không coi là bị thu hồi và bỏ kết nối; bật lại là dùng tiếp.
+  if (!(await oauthCfg(env)).enabled) return oerr('temporarily_unavailable', 'Kết nối Claude đang tạm tắt', 503);
   const b = await readBody(request);
   const clientId = String(b.client_id || '');
   const t = now();
@@ -286,7 +287,12 @@ export async function token(request, env) {
     const row = await env.DB.prepare("SELECT * FROM social_oauth_tokens WHERE token_hash = ? AND kind = 'refresh'").bind(hash).first();
     if (!row) return oerr('invalid_grant', 'Mã làm mới không hợp lệ');
     if (clientId && row.client_id !== clientId) return oerr('invalid_grant', 'Mã làm mới không khớp ứng dụng');
-    if (row.used_at) { await revokeGrant(env, request, row.grant_id, 'refresh_reused'); return oerr('invalid_grant', 'Mã làm mới đã dùng, kết nối đã bị ngắt để an toàn'); }
+    if (row.used_at) {
+      // Dùng lại trong 10 giây: thường là 2 yêu cầu làm mới chạy song song của chính Claude, không ngắt kết nối.
+      if (t - row.used_at <= 10) return oerr('invalid_grant', 'Mã làm mới vừa được đổi');
+      await revokeGrant(env, request, row.grant_id, 'refresh_reused');
+      return oerr('invalid_grant', 'Mã làm mới đã dùng, kết nối đã bị ngắt để an toàn');
+    }
     if (row.expires_at < t) return oerr('invalid_grant', 'Mã làm mới đã hết hạn');
     const used = await env.DB.prepare('UPDATE social_oauth_tokens SET used_at = ? WHERE token_hash = ? AND used_at IS NULL').bind(t, hash).run();
     if (!used.meta?.changes) return oerr('invalid_grant', 'Mã làm mới đã dùng');
