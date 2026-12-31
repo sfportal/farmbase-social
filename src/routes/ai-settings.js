@@ -4,7 +4,7 @@ import { HttpError, json, readJson, now } from '../lib/http.js';
 import { requireRole } from '../lib/auth.js';
 import { audit } from '../lib/audit.js';
 import { generate, aiProvider, PROVIDER_LABELS, claudeModels, MODEL_CHOICES } from '../lib/ai.js';
-import { AI_GROUPS, API_ONLY, TASK_LABELS, aiRoute, withAi } from '../lib/ai-jobs.js';
+import { AI_GROUPS, API_ONLY, ROUTES, TASK_LABELS, aiRoute, withAi } from '../lib/ai-jobs.js';
 import { oauthCfg } from './oauth.js';
 import { replayJob } from './assistant.js';
 
@@ -36,6 +36,7 @@ export async function getAiSettings(request, env, user) {
     groups: AI_GROUPS.map(({ key, name, note, bg }) => ({ key, name, note, bg, route: route.groups[key] })),
     fallback: route.fallback, api_only: API_ONLY,
     provider: provider ? PROVIDER_LABELS[provider] : null,
+    free: !!env.AI || provider === 'fake',
     models: models ? { write: mname(models.write), fast: mname(models.fast), cheap: models.cheap === 'workers' ? 'Workers AI miễn phí' : mname(models.fast) } : null,
     connector: { enabled: cfg.enabled, grants: grants.n },
     jobs: results.map((j) => jobOut(j, names)),
@@ -43,7 +44,7 @@ export async function getAiSettings(request, env, user) {
   });
 }
 
-// PUT /api/ai-settings { groups: { daily: 'api'|'connector', ... }, fallback }
+// PUT /api/ai-settings { groups: { daily: 'api'|'connector'|'free', ... }, fallback }
 export async function saveAiSettings(request, env, user) {
   requireRole(user, 'owner');
   const b = await readJson(request);
@@ -52,7 +53,7 @@ export async function saveAiSettings(request, env, user) {
   for (const g of AI_GROUPS) {
     const v = b.groups?.[g.key];
     if (v === undefined) continue;
-    if (v !== 'api' && v !== 'connector') throw new HttpError(400, 'Cách chạy không hợp lệ', 'bad_route');
+    if (!ROUTES.includes(v)) throw new HttpError(400, 'Cách chạy không hợp lệ', 'bad_route');
     groups[g.key] = v;
   }
   const fallback = typeof b.fallback === 'boolean' ? b.fallback : cur.fallback;

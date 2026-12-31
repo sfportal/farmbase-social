@@ -2,7 +2,7 @@
 // không có khóa nào thì dùng Workers AI miễn phí của Cloudflare. Khóa đặt trên Cloudflare, không có trong repo.
 import Anthropic from '@anthropic-ai/sdk';
 import { HttpError } from './http.js';
-import { usesConnector, viaConnector } from './ai-jobs.js';
+import { usesConnector, usesFree, viaConnector } from './ai-jobs.js';
 
 const WORKERS_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
 
@@ -114,6 +114,8 @@ export async function generate(env, { system, prompt, maxTokens = 1200, tier = '
     await recordUsage(env, 'connector', null, task);
     return r;
   }
+  // Nhóm việc chọn "Miễn phí" (Thiết lập AI): dùng Workers AI, trả lời ngay, không tốn phí khóa API. Chạy bằng khóa API (forceApi) thì bỏ qua.
+  if (!forceApi && provider !== 'fake' && env.AI && env.DB && (await usesFree(env, task))) provider = 'workers';
   // Tầng 'cheap' (đọc, lọc tin hằng ngày): Claude điều phối nhưng giao cho Workers AI miễn phí để tiết kiệm.
   if (tier === 'cheap') {
     if (provider === 'claude' && env.AI && (await claudeModels(env)).cheap === 'workers') provider = 'workers';

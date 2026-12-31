@@ -3447,7 +3447,8 @@ async function viewAiSettings() {
   const groupRow = (g) => `<div class="aigrp"><div><b>${esc(g.name)}</b> ${g.bg ? '<span class="badge">Theo lịch</span>' : '<span class="badge off">Bấm trên giao diện</span>'}<div class="muted small">${esc(g.note)}</div></div>
       <div class="row aipick" role="radiogroup" aria-label="${esc(g.name)}">
         <label class="check"><input type="radio" name="ai_${esc(g.key)}" value="api" ${g.route === 'api' ? 'checked' : ''}> Khóa API</label>
-        <label class="check"><input type="radio" name="ai_${esc(g.key)}" value="connector" ${g.route === 'connector' ? 'checked' : ''}> Claude qua connector</label></div></div>`;
+        <label class="check"><input type="radio" name="ai_${esc(g.key)}" value="connector" ${g.route === 'connector' ? 'checked' : ''}> Claude qua connector</label>
+        <label class="check"><input type="radio" name="ai_${esc(g.key)}" value="free" ${g.route === 'free' ? 'checked' : ''} ${d.free ? '' : 'disabled'}> Miễn phí (Workers AI)</label></div></div>`;
   const jobRow = (j) => {
     const [cls, label] = ST[j.status] || ['', j.status];
     const open = j.status === 'moi' || j.status === 'nhan';
@@ -3457,8 +3458,9 @@ async function viewAiSettings() {
       <td>${open ? `<div class="row">${d.provider ? `<button class="btn ghost sm" data-jobapi="${j.id}">Chạy bằng khóa API</button>` : ''}<button class="btn ghost sm danger" data-jobcancel="${j.id}">Hủy</button></div>` : ''}</td></tr>`;
   };
   v.innerHTML = `<section class="card"><h2>Cách chạy từng nhóm việc AI</h2>
-      <p class="small"><b>Khóa API</b>: máy chủ tự gọi AI bằng khóa đã cài (${d.provider ? `đang dùng <b>${esc(d.provider)}</b>${d.models ? `: viết bài ${esc(d.models.write)}, việc nhanh ${esc(d.models.fast)}, đọc tin ${esc(d.models.cheap)}` : ''}` : '<b>chưa cài khóa API</b>'}), có kết quả ngay, tính phí theo lượt.
-        <b>Claude qua connector</b>: hệ thống ghi việc vào hàng chờ, Claude của Quý khách (claude.ai, Claude Desktop, Cowork) nhận và làm bằng gói Claude đang dùng, không tốn phí khóa API; cần Quý khách mở Claude và nhờ "làm các việc AI FarmBase đang chờ" (hoặc đặt tác vụ định kỳ trong Cowork).</p>
+      <p class="small"><b>Khóa API</b>: máy chủ tự gọi AI bằng khóa đã cài (${d.provider ? `đang dùng <b>${esc(d.provider)}</b>${d.models ? `: viết bài ${esc(d.models.write)}, việc nhanh ${esc(d.models.fast)}, đọc tin ${esc(d.models.cheap)}` : ''}` : '<b>chưa cài khóa API</b>'}), có kết quả ngay, tính phí theo lượt.<br>
+        <b>Miễn phí (Workers AI)</b>: máy chủ dùng AI miễn phí của Cloudflare (Llama 3.3 70B), trả lời ngay, không tốn phí; viết tiếng Việt kém Claude, hợp việc ngắn như chia sẻ bài, viết lại từ bài có sẵn; hệ thống vẫn ép bài theo Quy định đăng bài (biểu tượng, hashtag, liên hệ), người duyệt nên đọc lại trước khi duyệt.<br>
+                <b>Claude qua connector</b>: hệ thống ghi việc vào hàng chờ, Claude của Quý khách (claude.ai, Claude Desktop, Cowork) nhận và làm bằng gói Claude đang dùng, không tốn phí khóa API; cần Quý khách mở Claude và nhờ "làm các việc AI FarmBase đang chờ" (hoặc đặt tác vụ định kỳ trong Cowork).</p>
       <div class="alert ${coOk ? '' : 'warn'} small">${coOk ? `Connector Claude: <b>đang bật</b>, ${d.connector.grants} kết nối quyền ghi.` : d.connector.enabled ? 'Connector Claude đang bật nhưng chưa có kết nối quyền ghi: việc giao cho Claude sẽ chờ mãi.' : 'Connector Claude <b>đang tắt</b>: việc giao cho Claude sẽ không ai nhận.'} <a href="#/ket-noi-api">Kết nối API, MCP</a></div>
       <div id="aigroups">${d.groups.map(groupRow).join('')}</div>
       <label class="check"><input type="checkbox" id="aifb" ${d.fallback ? 'checked' : ''}> <span><b>Dự phòng</b>: 7h45 sáng, việc theo lịch Claude chưa làm xong thì máy chủ tự chạy bằng khóa API${d.provider ? '' : ' <span class="muted">(cần cài khóa API)</span>'}</span></label>
@@ -3472,6 +3474,7 @@ async function viewAiSettings() {
     const groups = Object.fromEntries(d.groups.map((g) => [g.key, v.querySelector(`input[name="ai_${g.key}"]:checked`)?.value || 'api']));
     const toCo = Object.values(groups).includes('connector');
     if (toCo && !coOk && !(await confirmBox('Connector Claude chưa sẵn sàng', 'Chưa có kết nối Claude quyền ghi, việc giao cho Claude sẽ chờ đến khi Quý khách kết nối (hoặc dự phòng 7h45 chạy bằng khóa API). Vẫn lưu?', 'Vẫn lưu'))) return;
+    if (['daily', 'suggest', 'competitor'].some((k) => groups[k] === 'free' && d.groups.find((g) => g.key === k)?.route !== 'free') && !(await confirmBox('AI miễn phí cho việc dài', 'Workers AI miễn phí viết tiếng Việt và trả JSON kém Claude, việc soạn bài trợ lý, đề xuất chủ đề, phân tích đối thủ có thể lỗi hoặc bài kém hơn. Nên dùng cho Soạn bài trên giao diện. Vẫn lưu?', 'Vẫn lưu'))) return;
     e.target.disabled = true;
     try { await api('/api/ai-settings', { method: 'PUT', body: { groups, fallback: document.getElementById('aifb').checked } }); toast('Đã lưu thiết lập AI'); viewAiSettings(); } catch (err) { toast(err.message); e.target.disabled = false; }
   };

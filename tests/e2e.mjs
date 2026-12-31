@@ -1759,6 +1759,14 @@ step('lịch đăng: gửi duyệt, từ chối, duyệt đăng ảnh, chọn Tr
     sql(`INSERT INTO social_ai_jobs (key, task, grp, system, prompt, status, created_at) SELECT 'dồn-' || value, 'write', 'compose', 's', 'p', 'moi', 0 FROM json_each('[${Array.from({ length: 100 }, (_, i) => i).join(',')}]')`);
     r = await owner.req('/api/ai/write', { method: 'POST', body: { ...wbody, brief: 'Bài khi hàng chờ đầy' } });
     assert.equal(r.status, 429, JSON.stringify(r.data)); assert.equal(r.data.code, 'ai_jobs_full');
+    // Miễn phí (Workers AI): soạn bài trả lời ngay, không vào hàng chờ Claude (kể cả khi hàng chờ đầy)
+    a = await owner.req('/api/ai-settings', { method: 'PUT', body: { groups: { compose: 'free' } } });
+    assert.equal(a.status, 200); assert.equal(a.data.groups.compose, 'free'); assert.equal(a.data.groups.daily, 'connector');
+    a = await owner.req('/api/ai-settings');
+    assert.equal(a.data.groups.find((g) => g.key === 'compose').route, 'free'); assert.equal(a.data.free, true);
+    r = await owner.req('/api/ai/write', { method: 'POST', body: { ...wbody, brief: 'Bài miễn phí trả lời ngay' } });
+    assert.equal(r.status, 200, JSON.stringify(r.data)); assert.ok(r.data.text || r.data.content, JSON.stringify(r.data));
+    assert.equal((await owner.req('/api/ai-settings', { method: 'PUT', body: { groups: { compose: 'mien-phi' } } })).status, 400);
     sql("DELETE FROM social_ai_jobs WHERE key LIKE 'dồn-%'");
     await owner.req('/api/ai-settings', { method: 'PUT', body: { groups: { daily: 'api', compose: 'api' } } });
     step('Thiết lập AI: giao việc cho Claude qua connector, Claude nhận và trả bằng MCP, chạy dự phòng bằng khóa API, hủy việc');
@@ -2324,7 +2332,7 @@ for (const [label, viewport] of [['may-tinh', { width: 1366, height: 860 }], ['d
   await page.fill('#password', NEW_ADMIN_PW);
   await page.click('button.btn');
   await page.waitForSelector('.stat');
-  for (const route of ['tong-quan', 'hop-thu', 'lich-dang', 'quy-dinh', 'fanpage', 'bai-dang', 'bao-cao', 'bao-cao-video', 'quang-cao', 'nguon-noi-dung', 'video-tham-khao', 'doi-thu', 'chu-de', 'tro-ly', 'kho-media', 'nhom-khach', 'anh-thanh-prompt', 'yeu-cau-thiet-ke', 'kenh-ve-tinh', 'lich-ve-tinh', 'nhan-vien', 'nhat-ky', 'ket-noi-api', 'tai-khoan']) {
+  for (const route of ['thiet-lap-ai', 'tong-quan', 'hop-thu', 'lich-dang', 'quy-dinh', 'fanpage', 'bai-dang', 'bao-cao', 'bao-cao-video', 'quang-cao', 'nguon-noi-dung', 'video-tham-khao', 'doi-thu', 'chu-de', 'tro-ly', 'kho-media', 'nhom-khach', 'anh-thanh-prompt', 'yeu-cau-thiet-ke', 'kenh-ve-tinh', 'lich-ve-tinh', 'nhan-vien', 'nhat-ky', 'ket-noi-api', 'tai-khoan']) {
     await page.goto(`${BASE}/#/${route}`);
     await page.waitForTimeout(['bai-dang', 'lich-dang', 'quang-cao', 'bao-cao', 'bao-cao-video', 'nguon-noi-dung', 'video-tham-khao', 'doi-thu', 'chu-de', 'tro-ly', 'kho-media', 'nhom-khach', 'yeu-cau-thiet-ke', 'kenh-ve-tinh', 'lich-ve-tinh'].includes(route) ? 1200 : 500);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
