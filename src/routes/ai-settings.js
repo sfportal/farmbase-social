@@ -92,6 +92,14 @@ export async function jobRunApi(request, env, user, id) {
   return json({ ok: true, log });
 }
 
+// GET /api/ai-jobs/:id/status: giao diện chờ Claude làm xong (mọi người đăng nhập; chỉ trả tình trạng, không trả đề bài, kết quả)
+export async function jobStatus(request, env, user, id) {
+  const j = await env.DB.prepare('SELECT status FROM social_ai_jobs WHERE id = ?').bind(Number(id)).first();
+  if (!j) throw new HttpError(404, 'Không tìm thấy việc', 'not_found');
+  const st = j.status === 'dung' ? 'xong' : j.status;
+  return json({ status: st, can_api: user.role === 'owner' && !!aiProvider(env) });
+}
+
 // POST /api/ai-jobs/:id/cancel
 export async function jobCancel(request, env, user, id) {
   requireRole(user, 'owner');
@@ -111,7 +119,8 @@ export async function fallbackDue(env) {
   let n = 0;
   // Chạy lại có thể sinh việc kế tiếp (ví dụ kiểm tra bài sau khi soạn): làm tối đa 3 vòng, 20 việc.
   for (let round = 0; round < 3 && n < 20; round++) {
-    const { results } = await env.DB.prepare(`SELECT id, task, replay FROM social_ai_jobs WHERE status IN ${OPEN} AND replay IS NOT NULL AND created_at >= ? ORDER BY id LIMIT 10`).bind(t - 20 * 3600).all();
+    // Bỏ qua việc Claude vừa nhận (trong 30 phút) để không chạy trùng khi Claude đang làm.
+    const { results } = await env.DB.prepare(`SELECT id, task, replay FROM social_ai_jobs WHERE (status = 'moi' OR (status = 'nhan' AND claimed_at < ?)) AND replay IS NOT NULL AND created_at >= ? ORDER BY id LIMIT 10`).bind(now() - 1800, t - 20 * 3600).all();
     if (!results.length) break;
     for (const job of results) {
       try { await runWithApi(env, job); n++; } catch (e) { console.error('ai fallback', job.id, e?.message); }

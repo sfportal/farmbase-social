@@ -9,7 +9,7 @@ import { allowedPageIds, requireRole } from '../lib/auth.js';
 import { audit } from '../lib/audit.js';
 import { generate, parseJson, aiProvider, PROVIDER_LABELS, PRICES, claudeModels, MODEL_CHOICES, costPerPost } from '../lib/ai.js';
 import { styleNote } from '../lib/audience.js';
-import { withAi, isQueued, anyConnector, usesConnector, usedToday } from '../lib/ai-jobs.js';
+import { withAi, isQueued, anyConnector, usesConnector, usedToday, aiRoute } from '../lib/ai-jobs.js';
 import { getRules, getPageStyles, enforceStyle, tidy, ruleLimits } from './writing.js';
 import { loadTopics, getBrief } from './topics.js';
 import { fetchText, parseFeed, parseWp, parseNews } from './sources.js';
@@ -619,29 +619,6 @@ export async function suggestTopics(env, page, log = []) {
   return log;
 }
 
-// ---------- 5. Đề xuất prompt mới cho Thư viện (thiết kế, hiệu ứng), Quý khách duyệt ----------
-const DESIGN_KEYWORDS = 'kinetic typography, chữ chuyển động theo nhịp, parallax, Ken Burns, split screen trước/sau, isometric 3D, glassmorphism, mockup điện thoại, infographic số liệu, carousel kể chuyện, macro cận cảnh nông sản, timelapse, map reveal, particle, light leak, chuyển cảnh match cut, stop motion, UGC dọc 9:16, before/after slider';
-export async function suggestPrompts(env, log = []) {
-  const lib = await promptLibrary(env);
-  const pending = (await getSetting(env, 'prompt_suggestions', [])).filter((x) => x.status === 'pending');
-  if (pending.length >= 6) { log.push(`Còn ${pending.length} prompt đề xuất chưa duyệt, tạm chưa đề xuất thêm`); return log; }
-  const { results: tops } = await env.DB.prepare("SELECT p.name AS page, t.title FROM social_topics t JOIN social_pages p ON p.id = t.page_id WHERE t.parent_id IS NULL AND t.status = 'active' ORDER BY p.name, t.sort LIMIT 20").all();
-  const names = Object.entries(lib).map(([id, x]) => `${id} ${cut(x.n, 60)}`).join('; ');
-  const { text } = await generate(env, {
-    tier: 'fast', maxTokens: 3500,
-    system: 'Bạn là giám đốc sáng tạo hình ảnh, video ngắn cho Fanpage nông nghiệp (FarmBase, Chiến dịch 10.000 ha). Đề xuất mẫu prompt MỚI cho thư viện, không trùng mẫu đã có, dùng được ngay với Claude hoặc công cụ tạo ảnh/video. Prompt viết tiếng Việt, cụ thể: khổ hình, bố cục, màu (xanh FarmBase #084C46, vàng #C9A227), chữ trên hình, chuyển động hoặc hiệu ứng, thời lượng nếu là video. Không dùng ảnh người thật nhận diện được, không số liệu triển khai, không CCCD, sổ đỏ. Trả JSON.',
-    prompt: `[VIEC:prompts] Chủ đề các Fanpage: ${tops.map((t) => `${t.page}: ${t.title}`).join('; ') || '-'}\n\nMẪU ĐÃ CÓ (không lặp lại): ${cut(names, 7000)}\n\nTỪ KHÓA THIẾT KẾ, HIỆU ỨNG nên khai thác: ${DESIGN_KEYWORDS}\n\nĐề xuất tối đa 3 mẫu. Trả JSON {"prompts":[{"name":"tên ngắn","kind":"image|video","text":"prompt hoàn chỉnh, có chỗ [NỘI DUNG] để thay","keywords":"từ khóa thiết kế, hiệu ứng","why":"dùng cho chủ đề nào, vì sao hiệu quả"}]}`,
-  });
-  const list = (parseJson(text)?.prompts || []).filter((x) => x?.name && x?.text && String(x.text).length > 60).slice(0, 3);
-  const all = await getSetting(env, 'prompt_suggestions', []);
-  const t = now();
-  for (const [i, x] of list.entries()) all.unshift({ sid: `${t}${i}`, name: cut(x.name, 90), kind: x.kind === 'video' ? 'video' : 'image', text: String(x.text).slice(0, 2500), keywords: cut(x.keywords, 200), why: cut(x.why, 300), status: 'pending', at: t });
-  await putSetting(env, 'prompt_suggestions', all.slice(0, 40));
-  await putSetting(env, 'prompt_suggest_at', t);
-  log.push(`Đề xuất ${list.length} prompt mới cho Thư viện, chờ duyệt`);
-  return log;
-}
-
 // ---------- Chạy hằng ngày ----------
 const SYS_REQ = { headers: new Headers() };
 export async function runDaily(env, { pageIds = null, steps = ['learn', 'plan', 'drafts', 'suggest'], force = false, userId = null, replay = false } = {}) {
@@ -686,10 +663,6 @@ export async function runDaily(env, { pageIds = null, steps = ['learn', 'plan', 
       });
     } catch (e) { note(page.name, e); }
   }
-  // Thứ Hai: đề xuất prompt mới cho Thư viện (1 lần, một lượt Claude Haiku)
-  if (!pageIds && steps.includes('suggest') && wd === 1) {
-    try { await withAi({ replay: { k: 'prompts' } }, () => suggestPrompts(env, log)); } catch (e) { note('Đề xuất prompt', e); }
-  }
   if (!replay) {
     settings.last_run = t;
     settings.last_log = log.slice(0, 30);
@@ -699,16 +672,19 @@ export async function runDaily(env, { pageIds = null, steps = ['learn', 'plan', 
   return { log };
 }
 
+// Trợ lý hằng ngày giao cho Claude (connector): trang Trợ lý AI báo rõ bài sẽ có sau khi Claude làm xong, số việc đang chờ.
+async function aiStatus(env) {
+  const r = await aiRoute(env);
+  if (r.groups.daily !== 'connector') return { daily: 'api' };
+  const open = await env.DB.prepare("SELECT COUNT(*) AS n FROM social_ai_jobs WHERE status IN ('moi','nhan')").first();
+  return { daily: 'connector', fallback: r.fallback, open: open.n };
+}
+
 // Chạy lại đúng bước đã giao cho Claude sau khi có kết quả (Claude trả qua connector, hoặc máy chủ chạy dự phòng bằng khóa API).
 export async function replayJob(env, desc) {
   const log = [];
   if (!desc) return log;
-  const t = now();
   if (desc.k === 'learn') { await withAi({ replay: desc }, () => learnNews(env, log)); return log; }
-  if (desc.k === 'prompts') {
-    if (!(await usedToday(env, 'prompts', null, t - 20 * 3600))) await withAi({ replay: desc }, () => suggestPrompts(env, log));
-    return log;
-  }
   if (desc.k === 'page' && desc.page_id) return (await runDaily(env, { pageIds: [desc.page_id], steps: desc.steps || ['plan', 'drafts'], replay: true })).log;
   return log;
 }
@@ -793,10 +769,9 @@ export async function assistantState(request, env, user) {
   let engagement = null;
   try { engagement = await pageEngagement(env, pid); } catch (e) { engagement = { error: e.message, windows: [], topics: [], top: [], low: [] }; }
   if (engagement) delete engagement.text;
-  const promptSugg = (await getSetting(env, 'prompt_suggestions', [])).filter((x) => x.status === 'pending');
   const promptExtra = await getSetting(env, 'prompt_extra', []);
   return json({
-    engagement, prompt_suggestions: promptSugg, prompt_extra: promptExtra,
+    engagement, prompt_extra: promptExtra, ai_route: await aiStatus(env),
     page, pages: pages.map((p) => ({ ...p, cfg: pageCfg(settings, p.id, p.subs > 0) })),
     cfg: pageCfg(settings, pid, page.subs > 0), today, tomorrow,
     plans: [plan, planNext].filter(Boolean),
@@ -945,36 +920,3 @@ export async function saveModels(request, env, user) {
   return json({ models: await claudeModels(env) });
 }
 
-// POST /api/assistant/prompts/suggest: đề xuất prompt mới ngay
-export async function suggestPromptsNow(request, env, user) {
-  requireRole(user, 'owner');
-  if (!aiProvider(env) && !(await usesConnector(env, 'prompts'))) throw new HttpError(503, 'Chưa cài AI cho hệ thống', 'no_ai');
-  try {
-    const log = await withAi({ replay: { k: 'prompts' } }, () => suggestPrompts(env, []));
-    return json({ log });
-  } catch (e) {
-    if (isQueued(e)) return json({ log: [e.message] });
-    throw e;
-  }
-}
-
-// POST /api/assistant/prompts/:sid/accept | dismiss: duyệt prompt đề xuất (chấp nhận thì thêm vào Prompt bổ sung, mã bs-NN)
-async function decidePrompt(request, env, user, sid, accept) {
-  requireRole(user, 'owner');
-  const all = await getSetting(env, 'prompt_suggestions', []);
-  const x = all.find((p) => p.sid === String(sid));
-  if (!x || x.status !== 'pending') throw new HttpError(404, 'Không tìm thấy đề xuất', 'not_found');
-  x.status = accept ? 'accepted' : 'dismissed';
-  if (accept) {
-    const extra = await getSetting(env, 'prompt_extra', []);
-    const n = extra.reduce((m, p) => Math.max(m, Number(String(p.id).split('-')[1]) || 0), 0) + 1;
-    x.id = `bs-${String(n).padStart(2, '0')}`;
-    extra.push({ id: x.id, name: x.name, kind: x.kind, text: x.text, keywords: x.keywords, why: x.why, at: now() });
-    await putSetting(env, 'prompt_extra', extra, user.id);
-  }
-  await putSetting(env, 'prompt_suggestions', all, user.id);
-  await audit(env, request, user.id, accept ? 'prompt_accepted' : 'prompt_dismissed', x.name);
-  return json({ ok: true, id: x.id || null });
-}
-export const acceptPrompt = (r, e, u, sid) => decidePrompt(r, e, u, sid, true);
-export const dismissPrompt = (r, e, u, sid) => decidePrompt(r, e, u, sid, false);
