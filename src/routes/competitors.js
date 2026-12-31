@@ -7,6 +7,7 @@ import { HttpError, json, readJson, now } from '../lib/http.js';
 import { requireRole } from '../lib/auth.js';
 import { audit } from '../lib/audit.js';
 import { generate, aiProvider, parseJson } from '../lib/ai.js';
+import { isQueued, usesConnector } from '../lib/ai-jobs.js';
 import { safeUrl, fetchText, discover, parseFeed, parseWp, parseNews, newsFeedUrl, stripTags } from './sources.js';
 
 const MAX_COMPETITORS = 40;
@@ -150,14 +151,14 @@ const ITEM_SYSTEM = `Bạn là chuyên viên phân tích marketing của FarmBas
 Chỉ trả về JSON: {"title": "tiêu đề ngắn dưới 100 ký tự", "fmt": "định dạng (Ảnh, Video, Carousel, Bài dài, Sự kiện...)", "angle": "góc tiếp cận, nỗi đau, lời hứa, 1 đến 2 câu", "cta": "lời kêu gọi hành động"}`;
 
 async function analyzeText(env, competitor, kind, text) {
-  if (!aiProvider(env) || text.length < 20) return null;
+  if ((!aiProvider(env) && !(await usesConnector(env, 'cmp_item'))) || text.length < 20) return null;
   try {
     const r = await generate(env, { tier: 'fast', maxTokens: 4000, system: ITEM_SYSTEM,
       prompt: `[VIEC:cmp_item] Đối thủ: ${competitor.name} (${competitor.kind || 'chưa rõ lĩnh vực'}). Loại: ${KINDS[kind]}.\nNội dung:\n${text.slice(0, 4000)}\n\nTrả về JSON như hướng dẫn.` });
     const j = parseJson(r.text);
     if (!j) return null;
     return { title: clean(j.title, 120), fmt: clean(j.fmt, 60), angle: clean(j.angle, 600), cta: clean(j.cta, 120) };
-  } catch { return null; }
+  } catch (e) { if (isQueued(e)) throw e; return null; }
 }
 
 // POST /api/competitors/:id/items { url, text, fmt, angle, cta, started }  (dán link quảng cáo hoặc bài)
@@ -290,7 +291,7 @@ Chỉ trả về JSON: {"summary": "3 đến 5 câu: đối thủ đang nói gì
 // POST /api/competitors/analyze { days }
 export async function analyze(request, env, user) {
   requireRole(user, 'owner', 'manager');
-  if (!aiProvider(env)) throw new HttpError(503, 'Chưa cài AI cho hệ thống', 'no_ai');
+  if (!aiProvider(env) && !(await usesConnector(env, 'cmp_report'))) throw new HttpError(503, 'Chưa cài AI cho hệ thống', 'no_ai');
   const body = await readJson(request).catch(() => ({}));
   const days = [7, 14, 30].includes(Number(body.days)) ? Number(body.days) : 14;
   const t = now();

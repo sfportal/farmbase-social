@@ -143,7 +143,7 @@ function navItems() {
     ...(mgr ? [{ r: 'quang-cao', label: 'Quảng cáo', ic: 'ads', sec: 'Hiệu quả' }] : []),
     { r: 'fanpage', label: 'Fanpage', ic: 'pages', sec: 'Quản trị' },
     { r: 'quy-dinh', label: 'Quy định đăng bài', ic: 'rule', sec: 'Quản trị' },
-    ...(me.role === 'owner' ? [{ r: 'nhan-vien', label: 'Nhân viên', ic: 'users', sec: 'Quản trị' }, { r: 'nhat-ky', label: 'Nhật ký', ic: 'log', sec: 'Quản trị' }, { r: 'ket-noi-api', label: 'Kết nối API, MCP', ic: 'plug', sec: 'Quản trị' }] : []),
+    ...(me.role === 'owner' ? [{ r: 'nhan-vien', label: 'Nhân viên', ic: 'users', sec: 'Quản trị' }, { r: 'nhat-ky', label: 'Nhật ký', ic: 'log', sec: 'Quản trị' }, { r: 'ket-noi-api', label: 'Kết nối API, MCP', ic: 'plug', sec: 'Quản trị' }, { r: 'thiet-lap-ai', label: 'Thiết lập AI', ic: 'spark', sec: 'Quản trị' }] : []),
     { r: 'tai-khoan', label: 'Tài khoản', ic: 'me', sec: 'foot' },
   ];
   return items;
@@ -2798,7 +2798,7 @@ const ACTIONS = {
   cowork_key_created: 'Tạo mã kết nối Cowork', cowork_key_revoked: 'Thu hồi mã kết nối Cowork', cowork_claimed: 'Cowork nhận việc thiết kế', cowork_uploaded: 'Cowork tải hình thiết kế', cowork_delivered: 'Cowork giao hình thiết kế', cowork_released: 'Cowork trả việc thiết kế',
   design_requested: 'Gửi bài cho Cowork thiết kế', design_revise: 'Yêu cầu Cowork sửa hình', design_more: 'Yêu cầu Cowork thêm phương án', design_used: 'Gắn hình Cowork vào bài', design_cancelled: 'Hủy việc thiết kế', plan_regenerated: 'Lập lại kế hoạch tuần', ai_revised: 'AI viết lại theo góp ý',
   design_req_sent: 'Gửi yêu cầu thiết kế cho Cowork', design_req_revise: 'Yêu cầu Cowork sửa thiết kế', design_req_cancelled: 'Hủy yêu cầu thiết kế', cowork_req_claimed: 'Cowork nhận yêu cầu thiết kế', cowork_req_uploaded: 'Cowork tải kết quả yêu cầu', cowork_req_delivered: 'Cowork giao yêu cầu thiết kế', cowork_req_released: 'Cowork trả yêu cầu thiết kế',
-  claude_connected: 'Cho phép Claude kết nối', claude_disconnected: 'Ngắt kết nối Claude', claude_oauth_settings: 'Bật, tắt kết nối Claude',
+  claude_connected: 'Cho phép Claude kết nối', claude_disconnected: 'Ngắt kết nối Claude', claude_oauth_settings: 'Bật, tắt kết nối Claude', ai_route_settings: 'Đổi thiết lập AI (khóa API hay Claude)', ai_job_api: 'Chạy việc AI bằng khóa API', ai_job_cancelled: 'Hủy việc AI giao Claude', ai_job_done: 'Claude trả kết quả việc AI',
   pages_connected: 'Kết nối Fanpage', pages_connect_failed: 'Kết nối Fanpage lỗi', page_disconnected: 'Ngắt Fanpage',
 };
 
@@ -2891,7 +2891,7 @@ async function viewAudit() {
 // ---------- Tài khoản ----------
 function viewAccount() {
   layout('tai-khoan', 'Tài khoản', esc(`${me.email} · ${me.role_label}`), `
-    ${me.role === 'owner' ? '<div class="card only-mobile"><h2>Quản trị</h2><div class="row"><a class="btn ghost" href="#/nhan-vien">Nhân viên</a><a class="btn ghost" href="#/nhat-ky">Nhật ký</a><a class="btn ghost" href="#/ket-noi-api">Kết nối API, MCP</a></div></div>' : ''}
+    ${me.role === 'owner' ? '<div class="card only-mobile"><h2>Quản trị</h2><div class="row"><a class="btn ghost" href="#/nhan-vien">Nhân viên</a><a class="btn ghost" href="#/nhat-ky">Nhật ký</a><a class="btn ghost" href="#/ket-noi-api">Kết nối API, MCP</a><a class="btn ghost" href="#/thiet-lap-ai">Thiết lập AI</a></div></div>' : ''}
     <div class="card only-mobile"><h2>Mục khác</h2><div class="row"><a class="btn ghost" href="#/bai-dang">Bài đăng</a><a class="btn ghost" href="#/quy-dinh">Quy định đăng bài</a><a class="btn ghost" href="#/bao-cao">Báo cáo</a><a class="btn ghost" href="/prompt/">Thư viện prompt</a>${me.role !== 'agent' ? '<a class="btn ghost" href="#/nguon-noi-dung">Nguồn nội dung</a>' : ''}${me.role === 'owner' || me.role === 'manager' ? '<a class="btn ghost" href="#/quang-cao">Quảng cáo</a>' : ''}</div></div>
     <div class="card"><h2>Đổi mật khẩu</h2>${passwordForm(false)}</div>
     <div class="card"><h2>Cài lên điện thoại</h2><p class="muted small" style="margin-top:0">
@@ -3234,15 +3234,15 @@ function usageTables(usage, choices, period, models) {
   const pick = period === 'today' ? (today ? [today] : []) : period === '7' ? days.slice(0, 7) : inMonth;
   const agg = {};
   for (const d of pick) for (const [k, t] of Object.entries(d.tasks)) {
-    const x = agg[k] || (agg[k] = { n: 0, usd: 0, free: 0, m: '' });
-    x.n += t.n || 0; x.usd += t.usd || 0; x.free += t.free || 0; if (t.m) x.m = t.m;
+    const x = agg[k] || (agg[k] = { n: 0, usd: 0, free: 0, cn: 0, m: '' });
+    x.n += t.n || 0; x.usd += t.usd || 0; x.free += t.free || 0; x.cn += t.cn || 0; if (t.m) x.m = t.m;
   }
   const trows = Object.entries(agg).sort((p, q) => q[1].usd - p[1].usd || q[1].n - p[1].n);
-  const mdl = (x) => (x.m ? MODEL_NAME(x.m, choices) : '') + (x.free ? `${x.m ? ', ' : ''}Workers AI miễn phí ${x.free} lượt` : '');
+  const mdl = (x) => [x.m ? MODEL_NAME(x.m, choices) : '', x.free ? `Workers AI miễn phí ${x.free} lượt` : '', x.cn ? `Claude qua connector ${x.cn} lượt` : ''].filter(Boolean).join(', ');
   const taskReal = `<div class="row"><b class="grow small">Theo tác vụ (số liệu thật)</b><select id="uper" class="sm" aria-label="Khoảng thời gian">
       <option value="today" ${period === 'today' ? 'selected' : ''}>Hôm nay</option><option value="7" ${period === '7' ? 'selected' : ''}>7 ngày gần nhất</option><option value="month" ${period === 'month' ? 'selected' : ''}>Tháng này</option></select></div>
     ${trows.length ? `<div class="tablewrap"><table class="small"><thead><tr><th>Tác vụ</th><th>Lượt</th><th>Chi phí</th><th>TB mỗi lượt</th></tr></thead><tbody>
-      ${trows.map(([k, x]) => `<tr><td>${esc(AI_TASKS[k] || k)}<div class="muted">${esc(mdl(x))}</div></td><td>${x.n}</td><td>${x.usd ? usdTxt(r4(x.usd)) : 'Miễn phí'}</td><td>${x.usd ? usdTxt(r4(x.usd / Math.max(1, x.n - x.free))) : '–'}</td></tr>`).join('')}
+      ${trows.map(([k, x]) => `<tr><td>${esc(AI_TASKS[k] || k)}<div class="muted">${esc(mdl(x))}</div></td><td>${x.n}</td><td>${x.usd ? usdTxt(r4(x.usd)) : 'Miễn phí'}</td><td>${x.usd ? usdTxt(r4(x.usd / Math.max(1, x.n - x.free - x.cn))) : '–'}</td></tr>`).join('')}
     </tbody></table></div>` : '<div class="muted small">Chưa có lượt gọi AI trong khoảng này.</div>'}`;
   const est = models && rows.length ? Object.entries(TASK_TIER).filter(([, tier]) => perCall[models[tier]]).map(([k, tier]) => [k, models[tier], perCall[models[tier]]]) : [];
   const taskEst = est.length ? `<b class="small">Theo tác vụ (ước tính mỗi lần, theo trung bình tháng của model)</b><div class="tablewrap"><table class="small"><thead><tr><th>Tác vụ</th><th>Model</th><th>Ước tính mỗi lần</th></tr></thead><tbody>
@@ -3408,6 +3408,55 @@ function bindCoworkKeys(v, reload) {
 }
 
 // ---------- Kết nối API, MCP cho hệ thống bên ngoài (Chủ hệ thống) ----------
+// Thiết lập AI (chỉ Chủ hệ thống): từng nhóm việc chạy bằng khóa API trên máy chủ hay giao cho Claude của Quý khách qua connector.
+async function viewAiSettings() {
+  layout('thiet-lap-ai', 'Thiết lập AI', 'Chọn việc AI chạy bằng khóa API trên máy chủ hay giao cho Claude của Quý khách qua connector', '<div class="muted">Đang tải…</div>');
+  const d = await api('/api/ai-settings');
+  const v = document.getElementById('view');
+  const ST = { moi: ['warn', 'Chờ Claude'], nhan: ['', 'Claude đang làm'], xong: ['ok', 'Xong'], dung: ['ok', 'Đã dùng'], huy: ['off', 'Đã hủy'], het: ['off', 'Quá hạn'] };
+  const BY = { claude: 'Claude', api: 'Khóa API' };
+  const coOk = d.connector.enabled && d.connector.grants > 0;
+  const groupRow = (g) => `<div class="aigrp"><div><b>${esc(g.name)}</b> ${g.bg ? '<span class="badge">Theo lịch</span>' : '<span class="badge off">Bấm trên giao diện</span>'}<div class="muted small">${esc(g.note)}</div></div>
+      <div class="row aipick" role="radiogroup" aria-label="${esc(g.name)}">
+        <label class="check"><input type="radio" name="ai_${esc(g.key)}" value="api" ${g.route === 'api' ? 'checked' : ''}> Khóa API</label>
+        <label class="check"><input type="radio" name="ai_${esc(g.key)}" value="connector" ${g.route === 'connector' ? 'checked' : ''}> Claude qua connector</label></div></div>`;
+  const jobRow = (j) => {
+    const [cls, label] = ST[j.status] || ['', j.status];
+    const open = j.status === 'moi' || j.status === 'nhan';
+    return `<tr><td data-l="Việc"><b>${esc(j.label)}</b>${j.page_name ? `<div class="muted small">${esc(j.page_name)}</div>` : ''}</td>
+      <td data-l="Giao lúc" class="small">${fmtTime(j.created_at)}${j.auto ? '<div class="muted">tự chạy tiếp khi xong</div>' : ''}</td>
+      <td data-l="Tình trạng" class="small"><span class="badge ${cls}">${label}</span>${j.done_by ? `<div class="muted">${esc(BY[j.done_by] || j.done_by)}${j.done_at ? ', ' + fmtTime(j.done_at) : ''}</div>` : ''}</td>
+      <td>${open ? `<div class="row">${d.provider ? `<button class="btn ghost sm" data-jobapi="${j.id}">Chạy bằng khóa API</button>` : ''}<button class="btn ghost sm danger" data-jobcancel="${j.id}">Hủy</button></div>` : ''}</td></tr>`;
+  };
+  v.innerHTML = `<section class="card"><h2>Cách chạy từng nhóm việc AI</h2>
+      <p class="small"><b>Khóa API</b>: máy chủ tự gọi AI bằng khóa đã cài (${d.provider ? `đang dùng <b>${esc(d.provider)}</b>${d.models ? `: viết bài ${esc(d.models.write)}, việc nhanh ${esc(d.models.fast)}, đọc tin ${esc(d.models.cheap)}` : ''}` : '<b>chưa cài khóa API</b>'}), có kết quả ngay, tính phí theo lượt.
+        <b>Claude qua connector</b>: hệ thống ghi việc vào hàng chờ, Claude của Quý khách (claude.ai, Claude Desktop, Cowork) nhận và làm bằng gói Claude đang dùng, không tốn phí khóa API; cần Quý khách mở Claude và nhờ "làm các việc AI FarmBase đang chờ" (hoặc đặt tác vụ định kỳ trong Cowork).</p>
+      <div class="alert ${coOk ? '' : 'warn'} small">${coOk ? `Connector Claude: <b>đang bật</b>, ${d.connector.grants} kết nối quyền ghi.` : d.connector.enabled ? 'Connector Claude đang bật nhưng chưa có kết nối quyền ghi: việc giao cho Claude sẽ chờ mãi.' : 'Connector Claude <b>đang tắt</b>: việc giao cho Claude sẽ không ai nhận.'} <a href="#/ket-noi-api">Kết nối API, MCP</a></div>
+      <div id="aigroups">${d.groups.map(groupRow).join('')}</div>
+      <label class="check"><input type="checkbox" id="aifb" ${d.fallback ? 'checked' : ''}> <span><b>Dự phòng</b>: 7h45 sáng, việc theo lịch Claude chưa làm xong thì máy chủ tự chạy bằng khóa API${d.provider ? '' : ' <span class="muted">(cần cài khóa API)</span>'}</span></label>
+      <p class="muted small">Luôn dùng khóa API: ${d.api_only.map(esc).join('; ')}.</p>
+      <div class="actions"><button class="btn" id="aisave">Lưu thiết lập</button></div></section>
+    <section class="card"><h2>Việc giao cho Claude ${d.open ? `<span class="badge warn">${d.open} đang chờ</span>` : ''}</h2>
+      <p class="small">Trong Claude, nhắn: <code>Làm các việc AI FarmBase đang chờ</code>. Claude dùng công cụ list_ai_jobs, get_ai_job, submit_ai_job; việc theo lịch xong thì hệ thống tự chạy tiếp (bài soạn vào trang Trợ lý AI ở trạng thái chờ duyệt). Việc bấm trên giao diện: Claude làm xong, Quý khách bấm lại nút cũ để nhận kết quả.</p>
+      ${d.jobs.length ? `<div class="tscroll"><table class="cards"><thead><tr><th>Việc</th><th>Giao lúc</th><th>Tình trạng</th><th></th></tr></thead><tbody>${d.jobs.map(jobRow).join('')}</tbody></table></div>` : '<div class="muted small">Chưa có việc nào giao cho Claude.</div>'}
+    </section>`;
+  document.getElementById('aisave').onclick = async (e) => {
+    const groups = Object.fromEntries(d.groups.map((g) => [g.key, v.querySelector(`input[name="ai_${g.key}"]:checked`)?.value || 'api']));
+    const toCo = Object.values(groups).includes('connector');
+    if (toCo && !coOk && !(await confirmBox('Connector Claude chưa sẵn sàng', 'Chưa có kết nối Claude quyền ghi, việc giao cho Claude sẽ chờ đến khi Quý khách kết nối (hoặc dự phòng 7h45 chạy bằng khóa API). Vẫn lưu?', 'Vẫn lưu'))) return;
+    e.target.disabled = true;
+    try { await api('/api/ai-settings', { method: 'PUT', body: { groups, fallback: document.getElementById('aifb').checked } }); toast('Đã lưu thiết lập AI'); viewAiSettings(); } catch (err) { toast(err.message); e.target.disabled = false; }
+  };
+  v.querySelectorAll('[data-jobapi]').forEach((b) => (b.onclick = async () => {
+    b.disabled = true; b.textContent = 'Đang chạy…';
+    try { const r = await api(`/api/ai-jobs/${b.dataset.jobapi}/api`, { method: 'POST' }); toast(r.log?.length ? r.log.slice(0, 3).join(' · ') : 'Đã chạy bằng khóa API'); viewAiSettings(); } catch (err) { toast(err.message); b.disabled = false; b.textContent = 'Chạy bằng khóa API'; }
+  }));
+  v.querySelectorAll('[data-jobcancel]').forEach((b) => (b.onclick = async () => {
+    if (!(await confirmBox('Hủy việc này?', 'Claude sẽ không làm việc này nữa. Bước theo lịch liên quan sẽ chạy lại vào sáng mai.', 'Hủy việc', true))) return;
+    try { await api(`/api/ai-jobs/${b.dataset.jobcancel}/cancel`, { method: 'POST' }); toast('Đã hủy việc'); viewAiSettings(); } catch (err) { toast(err.message); }
+  }));
+}
+
 async function viewApi() {
   layout('ket-noi-api', 'Kết nối API, MCP', 'Cho phần mềm khác, Claude hoặc đối tác truy cập FarmBase Social bằng mã API', '<div class="muted">Đang tải…</div>');
   const [d, wh, co] = await Promise.all([api('/api/api-keys'), api('/api/webhooks'), api('/api/claude-oauth')]);
@@ -4257,6 +4306,7 @@ async function render() {
       case 'nhan-vien': return me.role === 'owner' ? await viewUsers() : go('tong-quan');
       case 'nhat-ky': return me.role === 'owner' ? await viewAudit() : go('tong-quan');
       case 'ket-noi-api': return me.role === 'owner' ? await viewApi() : go('tong-quan');
+      case 'thiet-lap-ai': return me.role === 'owner' ? await viewAiSettings() : go('tong-quan');
       case 'tai-khoan': return viewAccount();
       case 'dang-nhap': case 'doi-mat-khau': return go('tong-quan');
       default: return await viewHome();

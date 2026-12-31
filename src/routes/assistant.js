@@ -9,6 +9,7 @@ import { allowedPageIds, requireRole } from '../lib/auth.js';
 import { audit } from '../lib/audit.js';
 import { generate, parseJson, aiProvider, PROVIDER_LABELS, PRICES, claudeModels, MODEL_CHOICES, costPerPost } from '../lib/ai.js';
 import { styleNote } from '../lib/audience.js';
+import { withAi, isQueued, anyConnector, usesConnector, usedToday } from '../lib/ai-jobs.js';
 import { getRules, getPageStyles, enforceStyle, tidy, ruleLimits } from './writing.js';
 import { loadTopics, getBrief } from './topics.js';
 import { fetchText, parseFeed, parseWp, parseNews } from './sources.js';
@@ -166,7 +167,8 @@ async function selfCheck(env, { body, sub, st, campaign, stats = false, media = 
   let mfix = null;
   let issues = ruleCheck(text, { campaign, stats });
   let by = 'Quy tắc nội dung';
-  if (aiProvider(env) && aiProvider(env) !== 'workers') {
+  const viaClaude = await usesConnector(env, 'check');
+  if (viaClaude || (aiProvider(env) && aiProvider(env) !== 'workers')) {
     try {
       const { text: out } = await generate(env, {
         tier: 'fast', maxTokens: media ? 7000 : 4000,
@@ -174,7 +176,7 @@ async function selfCheck(env, { body, sub, st, campaign, stats = false, media = 
         prompt: `[VIEC:check] QUY ĐỊNH:\n${cut(st.value, 2500)}\n\nDỮ KIỆN ĐƯỢC PHÉP DÙNG:\n${cut(sub?.facts || '', 1200)}\n\nCTA CỦA CHỦ ĐỀ: ${sub?.cta || '-'}\n\nLỖI ĐÃ PHÁT HIỆN BẰNG QUY TẮC: ${issues.join('; ') || 'không'}\n\nBÀI CẦN KIỂM TRA:\n${text}${media ? `\n\nHÌNH ĐỀ XUẤT: ${cut(media.visual, 500)}\nPROMPT TẠO HÌNH:\n${cut(media.media_prompt, 3000)}\n\nKIỂM TRA HÌNH (bắt buộc): prompt hình phải minh họa đúng hook và thông điệp chính của bài (bản cuối, kể cả khi bạn sửa bài); chữ trên hình phải lấy từ nội dung bài; không có chữ, con số, chủ đề lạ không có trong bài (ví dụ "10.000 ha" khi bài không nói). Lệch thì viết lại prompt hình theo đúng 8 mục: 1. Mục đích và khổ; 2. Chủ thể và bối cảnh; 3. Bố cục; 4. Chữ trên hình; 5. Màu và kiểu chữ; 6. Phong cách, ánh sáng; 7. Hiệu ứng; 8. Tránh.` : ''}\n\nTrả JSON {"ok": true|false, "issues": ["lỗi ngắn gọn"], "fixed": "thân bài đã sửa nếu có lỗi, để trống nếu ok"${media ? ', "media_ok": true|false, "media_issue": "hình lệch chỗ nào (ngắn)", "visual_fixed": "tóm tắt hình mới nếu lệch", "media_fixed": "prompt hình mới đủ 8 mục nếu lệch, để trống nếu khớp"' : ''}}`,
       });
       const r = parseJson(out) || {};
-      by = 'Quy tắc nội dung và Claude Haiku';
+      by = viaClaude ? 'Quy tắc nội dung và Claude (connector)' : 'Quy tắc nội dung và Claude Haiku';
       if (media && r.media_ok === false && typeof r.media_fixed === 'string' && r.media_fixed.trim().length > 80) {
         mfix = { media_prompt: tidy(r.media_fixed), visual: cut(r.visual_fixed, 600) || media.visual, issue: cut(r.media_issue, 200) };
       }
@@ -185,14 +187,14 @@ async function selfCheck(env, { body, sub, st, campaign, stats = false, media = 
         if (left.length < ruleCheck(text, { campaign, stats }).length || !left.length) return { text: fixed, media: mfix, check: { ok: !left.length, issues, fixed: true, remaining: left, by, media_fixed: !!mfix } };
       }
       if (r.ok === true && !ruleCheck(text, { campaign, stats }).length) return { text, media: mfix, check: { ok: true, issues: [], by, media_fixed: !!mfix } };
-    } catch (e) { console.error('check', e?.message); }
+    } catch (e) { if (isQueued(e)) throw e; console.error('check', e?.message); }
   }
   return { text, media: mfix, check: { ok: !issues.length, issues, by, media_fixed: !!mfix } };
 }
 
 // ---------- 1. Đọc tin mới vào kho kiến thức ----------
 export async function learnNews(env, log = []) {
-  if (!aiProvider(env)) return log;
+  if (!aiProvider(env) && !(await usesConnector(env, 'digest'))) return log;
   const { results: sources } = await env.DB.prepare("SELECT * FROM social_sources WHERE kind = 'website' ORDER BY (feed_type = 'news') DESC, created_at DESC LIMIT 4").all();
   if (!sources.length) return log;
   const { results: topicRows } = await env.DB.prepare("SELECT page_id, keywords FROM social_topics WHERE keywords != '' AND status = 'active'").all();
@@ -237,7 +239,7 @@ export async function learnNews(env, log = []) {
     prompt: `[VIEC:digest] Với mỗi tin, viết tóm tắt 1–2 câu và cho biết có liên quan đến mã số vùng trồng, truy xuất, sầu riêng, cà phê, HTX, xuất khẩu nông sản Tây Nguyên không. Trả JSON {"items":[{"n":1,"digest":"...","relevant":true}]}\n\n${pick.map((it, i) => `[TIN ${i + 1}] ${cut(it.title, 160)} — ${cut(it.summary, 320)} — ${it.publisher || it.source}`).join('\n')}`,
   });
   // Workers AI miễn phí đọc trước; trả sai định dạng thì nhờ Claude Haiku đọc lại.
-  let r = await digestReq('cheap').catch(() => null);
+  let r = await digestReq('cheap').catch((e) => { if (isQueued(e)) throw e; return null; });
   let out = parseJson(r?.text)?.items;
   if (!Array.isArray(out) && r?.provider === 'workers') { r = await digestReq('fast'); out = parseJson(r.text)?.items; }
   out = Array.isArray(out) ? out : [];
@@ -250,7 +252,7 @@ export async function learnNews(env, log = []) {
       .bind(it.page_id || null, cut(it.title, 200), cut(`${it.summary}${it.publisher || it.source ? `\nNguồn: ${it.publisher || it.source}` : ''}`, 1500), cut(o.digest, 600), it.url, t));
   }
   if (stmts.length) await env.DB.batch(stmts);
-  log.push(`Đã đọc ${items.length} tin, lưu ${stmts.length} tin liên quan vào kho kiến thức (${r?.provider === 'workers' ? 'Workers AI' : 'Claude Haiku'})`);
+  log.push(`Đã đọc ${items.length} tin, lưu ${stmts.length} tin liên quan vào kho kiến thức (${r?.provider === 'workers' ? 'Workers AI' : r?.provider === 'connector' ? 'Claude qua connector' : 'Claude Haiku'})`);
   return log;
 }
 
@@ -449,7 +451,8 @@ export async function makeDrafts(env, page, date, cfg, log = []) {
   if (want) {
     d = await draftContext(env, page, date, cfg);
     if (d.planned) log.push(`${page.name}: đã lập kế hoạch tuần ${weekStart(date)}`);
-    const { plan, st, style, ctx, lib, campaign, byId } = d;
+    const { plan, st, style, lib, campaign } = d;
+    let { ctx, byId } = d;
     const day = plan.days?.find((x) => x.date === date) || { posts: [] };
     const slots = (day.posts || []).slice(done.n, done.n + want);
     while (slots.length < want) slots.push({ topic_id: ctx.subs[(done.n + slots.length) % ctx.subs.length]?.id, angle: '', time: cfg.times[done.n + slots.length] || DEFAULT_TIMES[0] });
@@ -480,7 +483,7 @@ ${tplText ? `MẪU PROMPT TRONG THƯ VIỆN (chọn mẫu hợp nhất cho từn
 ${photos}
 ${MEDIA_GUIDE}
 ${MEDIA_ALIGN}
-Trả JSON {"posts":[{"option":"A","topic_id":0,"angle":"góc tiếp cận 3–8 chữ","hook":"câu móc","message":"thân bài hoàn chỉnh (gồm hook ở đầu, không gồm liên hệ và hashtag)","visual":"tóm tắt hình ảnh hoặc video cần làm (1–2 câu)","prompt_id":"mã mẫu prompt đã chọn","media_prompt":"8 mục như hướng dẫn","storyboard":"nếu là video; không thì để trống","reason":"vì sao phương án này hiệu quả hôm đó (1–2 câu, có thể dựa vào tương tác)","source":"link nguồn nếu dùng tin tức, không thì để trống"${cfg.website && i === 0 ? ',"website":{"title":"tiêu đề bài website dưới 60 ký tự","outline":"dàn ý 3–5 ý"}' : ''}}]}`;
+Trả JSON {"posts":[{"option":"A","topic_id":0,"angle":"góc tiếp cận 3–8 chữ","hook":"câu móc","message":"thân bài hoàn chỉnh (gồm hook ở đầu, không gồm liên hệ và hashtag)","visual":"tóm tắt hình ảnh hoặc video cần làm (1–2 câu)","prompt_id":"mã mẫu prompt đã chọn","media_prompt":"8 mục như hướng dẫn","storyboard":"nếu là video; không thì để trống","reason":"vì sao phương án này hiệu quả hôm đó (1–2 câu, có thể dựa vào tương tác)","source":"link nguồn nếu dùng tin tức, không thì để trống"${cfg.website && idx === 1 ? ',"website":{"title":"tiêu đề bài website dưới 60 ký tự","outline":"dàn ý 3–5 ý"}' : ''}}]}`;
       const { text, provider } = await generate(env, { tier: 'write', maxTokens: 3500 * nOpt, system: `${assistantSystem(st.value, page, styleNote(style))}\n\n${ctx.text}`, prompt });
       const out = parseJson(text);
       let posts = Array.isArray(out?.posts) ? out.posts : Array.isArray(out) ? out : out?.message ? [out] : [];
@@ -494,15 +497,21 @@ Trả JSON {"posts":[{"option":"A","topic_id":0,"angle":"góc tiếp cận 3–8
       const key = `${date}#${idx}`;
       const at = Math.max(tsAt(date, slot.time || cfg.times[idx - 1] || DEFAULT_TIMES[0]), now() + 3600);
       const opts = posts.slice(0, nOpt);
+      // Kiểm tra mọi phương án trước rồi mới lưu: việc kiểm tra giao cho Claude (connector) mà chưa xong thì chỗ đăng này
+      // chưa lưu phương án nào, lần chạy lại soạn đủ cả A và B.
+      const ready = [];
       for (let j = 0; j < opts.length; j++) {
         const p = opts[j];
         const sub = byId[Number(p.topic_id)] || sub0 || null;
         const raw = tidy(String(p.message || '')).slice(0, 4000);
         if (raw.length < 40) continue;
-        const source = /^https?:\/\//.test(p.source || '') ? String(p.source).slice(0, 500) : '';
         // Haiku kiểm tra cả bài và prompt hình: hình lệch bài thì viết lại prompt cho khớp bản cuối.
         const media0 = { visual: cut(p.visual || slot.visual, 600), media_prompt: cut(p.media_prompt, 4000) };
         const checked = await selfCheck(env, { body: enforceStyle(raw, { rules: st.value, strip: true }), sub, st, campaign, media: media0.media_prompt ? media0 : null });
+        ready.push({ j, p, sub, media0, checked });
+      }
+      for (const { j, p, sub, media0, checked } of ready) {
+        const source = /^https?:\/\//.test(p.source || '') ? String(p.source).slice(0, 500) : '';
         const media = checked.media || media0;
         const meta = {
           date, by: 'assistant', provider: PROVIDER_LABELS[provider], slot: key, option: opts.length > 1 ? String.fromCharCode(65 + j) : '', options: opts.length,
@@ -515,11 +524,14 @@ Trả JSON {"posts":[{"option":"A","topic_id":0,"angle":"góc tiếp cận 3–8
         };
         created.push(await insertDraft(env, page, { message: compose(st, style, checked.text, source), at, topicId: sub?.id, meta }));
       }
+      // Giao cho Claude: chỗ đăng sau đọc lại ngữ cảnh (có bài vừa lưu), để đề bài giống hệt khi chạy lại sau lúc Claude làm xong.
+      if (ready.length && i < slots.length - 1 && (await usesConnector(env, 'draft'))) { d = await draftContext(env, page, date, cfg); ({ ctx, byId } = d); }
     }
     log.push(`${page.name}: soạn ${created.length} bài (${slots.length} chỗ đăng${nOpt > 1 ? `, mỗi chỗ ${nOpt} phương án` : ''}) cho ${weekday(date)} ${date}, chờ duyệt`);
   } else log.push(`${page.name}: đã có bài cho ngày ${date}`);
   if (cfg.share) {
-    try { const id = await makeShare(env, page, date, cfg, d, log); if (id) created.push(id); } catch (e) { log.push(`${page.name}: bài chia sẻ tin lỗi ${cut(e.message, 120)}`); }
+    // Vừa lưu bài thì đọc lại ngữ cảnh (đề bài giống hệt khi chạy lại sau lúc Claude làm xong).
+    try { const id = await makeShare(env, page, date, cfg, created.length ? null : d, log); if (id) created.push(id); } catch (e) { if (isQueued(e)) throw e; log.push(`${page.name}: bài chia sẻ tin lỗi ${cut(e.message, 120)}`); }
   }
   return created;
 }
@@ -632,46 +644,73 @@ export async function suggestPrompts(env, log = []) {
 
 // ---------- Chạy hằng ngày ----------
 const SYS_REQ = { headers: new Headers() };
-export async function runDaily(env, { pageIds = null, steps = ['learn', 'plan', 'drafts', 'suggest'], force = false, userId = null } = {}) {
+export async function runDaily(env, { pageIds = null, steps = ['learn', 'plan', 'drafts', 'suggest'], force = false, userId = null, replay = false } = {}) {
   const log = [];
   const t = now();
   const today = vnDate(t);
   const tomorrow = addDays(today, 1);
+  const since = t - 20 * 3600;
   const settings = await getSetting(env, 'assistant', { pages: {} });
-  if (!aiProvider(env)) return { log: ['Chưa cài AI cho hệ thống'] };
-  if (steps.includes('learn')) { try { await learnNews(env, log); } catch (e) { log.push(`Đọc tin lỗi: ${cut(e.message, 120)}`); } }
+  if (!aiProvider(env) && !(await anyConnector(env))) return { log: ['Chưa cài AI cho hệ thống'] };
+  // Việc giao cho Claude (connector) chưa xong: ghi rõ đang chờ, không coi là lỗi.
+  const note = (who, e) => log.push(isQueued(e) ? `${who}: đã giao cho Claude qua connector, chờ Claude làm` : `${who}: lỗi ${cut(e.message, 160)}`);
+  if (steps.includes('learn')) {
+    try { await withAi({ replay: { k: 'learn' } }, () => learnNews(env, log)); } catch (e) { note('Đọc tin', e); }
+  }
   const { results: pages } = await env.DB.prepare(
     "SELECT p.id, p.name, (SELECT COUNT(*) FROM social_topics t WHERE t.page_id = p.id AND t.parent_id IS NOT NULL) AS subs FROM social_pages p WHERE p.status != 'disconnected' ORDER BY p.name"
   ).all();
+  const wd = new Date(`${today}T00:00:00Z`).getUTCDay();
   for (const page of pages) {
     if (pageIds && !pageIds.includes(page.id)) continue;
     const cfg = pageCfg(settings, page.id, page.subs > 0);
     if (!page.subs || (!cfg.on && !force)) continue;
+    // Đề xuất cân chỉnh chủ đề: sáng thứ Hai và thứ Năm (hoặc khi bấm "Đề xuất ngay"); lần chạy lại sau khi Claude làm xong vẫn chạy
+    // nhưng bỏ qua nếu trong ngày đã dùng kết quả đề xuất của Claude.
+    const suggestDue = steps.includes('suggest') && ([1, 4].includes(wd) || force || replay)
+      && !(replay && (await usedToday(env, 'suggest', page.id, since)));
+    const due = steps.filter((x) => x === 'plan' || x === 'drafts').concat(suggestDue ? ['suggest'] : []);
     try {
-      // Xem lại tương tác bài đã đăng (7, 15, 30 ngày) trước khi lập kế hoạch và soạn bài.
-      if (steps.includes('plan') || steps.includes('drafts')) { try { await pageEngagement(env, page.id); } catch (e) { console.error('engagement', e?.message); } }
-      if (steps.includes('plan')) {
-        const ws = weekStart(tomorrow);
-        if (force || !(await loadPlan(env, page.id, ws))) { await makePlan(env, page, ws, cfg); log.push(`${page.name}: lập kế hoạch tuần ${ws}`); }
-      }
-      if (steps.includes('drafts')) await makeDrafts(env, page, tomorrow, cfg, log);
-      // Đề xuất cân chỉnh chủ đề: sáng thứ Hai và thứ Năm (hoặc khi bấm "Đề xuất ngay"), bỏ qua nếu còn nhiều đề xuất chưa duyệt.
-      const wd = new Date(`${today}T00:00:00Z`).getUTCDay();
-      if (steps.includes('suggest') && ([1, 4].includes(wd) || force)) {
-        const pend = await env.DB.prepare("SELECT COUNT(*) AS n FROM social_topic_suggestions WHERE page_id = ? AND status = 'pending'").bind(page.id).first();
-        if (force || pend.n < 6) await suggestTopics(env, page, log); else log.push(`${page.name}: còn ${pend.n} đề xuất chưa duyệt, tạm chưa đề xuất thêm`);
-      }
-    } catch (e) { log.push(`${page.name}: lỗi ${cut(e.message, 160)}`); }
+      await withAi({ page_id: page.id, replay: { k: 'page', page_id: page.id, steps: due } }, async () => {
+        // Xem lại tương tác bài đã đăng (7, 15, 30 ngày) trước khi lập kế hoạch và soạn bài.
+        if (due.includes('plan') || due.includes('drafts')) { try { await pageEngagement(env, page.id); } catch (e) { console.error('engagement', e?.message); } }
+        if (due.includes('plan')) {
+          const ws = weekStart(tomorrow);
+          if (force || !(await loadPlan(env, page.id, ws))) { await makePlan(env, page, ws, cfg); log.push(`${page.name}: lập kế hoạch tuần ${ws}`); }
+        }
+        if (due.includes('drafts')) await makeDrafts(env, page, tomorrow, cfg, log);
+        if (due.includes('suggest')) {
+          const pend = await env.DB.prepare("SELECT COUNT(*) AS n FROM social_topic_suggestions WHERE page_id = ? AND status = 'pending'").bind(page.id).first();
+          if (force || replay || pend.n < 6) await suggestTopics(env, page, log); else log.push(`${page.name}: còn ${pend.n} đề xuất chưa duyệt, tạm chưa đề xuất thêm`);
+        }
+      });
+    } catch (e) { note(page.name, e); }
   }
   // Thứ Hai: đề xuất prompt mới cho Thư viện (1 lần, một lượt Claude Haiku)
-  if (!pageIds && steps.includes('suggest') && new Date(`${today}T00:00:00Z`).getUTCDay() === 1) {
-    try { await suggestPrompts(env, log); } catch (e) { log.push(`Đề xuất prompt lỗi: ${cut(e.message, 120)}`); }
+  if (!pageIds && steps.includes('suggest') && wd === 1) {
+    try { await withAi({ replay: { k: 'prompts' } }, () => suggestPrompts(env, log)); } catch (e) { note('Đề xuất prompt', e); }
   }
-  settings.last_run = t;
-  settings.last_log = log.slice(0, 30);
-  await putSetting(env, 'assistant', settings, userId);
-  await audit(env, SYS_REQ, userId, 'assistant_run', today, { log: log.slice(0, 10) });
+  if (!replay) {
+    settings.last_run = t;
+    settings.last_log = log.slice(0, 30);
+    await putSetting(env, 'assistant', settings, userId);
+  }
+  await audit(env, SYS_REQ, userId, 'assistant_run', today, { log: log.slice(0, 10), ...(replay ? { replay: true } : {}) });
   return { log };
+}
+
+// Chạy lại đúng bước đã giao cho Claude sau khi có kết quả (Claude trả qua connector, hoặc máy chủ chạy dự phòng bằng khóa API).
+export async function replayJob(env, desc) {
+  const log = [];
+  if (!desc) return log;
+  const t = now();
+  if (desc.k === 'learn') { await withAi({ replay: desc }, () => learnNews(env, log)); return log; }
+  if (desc.k === 'prompts') {
+    if (!(await usedToday(env, 'prompts', null, t - 20 * 3600))) await withAi({ replay: desc }, () => suggestPrompts(env, log));
+    return log;
+  }
+  if (desc.k === 'page' && desc.page_id) return (await runDaily(env, { pageIds: [desc.page_id], steps: desc.steps || ['plan', 'drafts'], replay: true })).log;
+  return log;
 }
 
 // ---------- API ----------
@@ -909,9 +948,14 @@ export async function saveModels(request, env, user) {
 // POST /api/assistant/prompts/suggest: đề xuất prompt mới ngay
 export async function suggestPromptsNow(request, env, user) {
   requireRole(user, 'owner');
-  if (!aiProvider(env)) throw new HttpError(503, 'Chưa cài AI cho hệ thống', 'no_ai');
-  const log = await suggestPrompts(env, []);
-  return json({ log });
+  if (!aiProvider(env) && !(await usesConnector(env, 'prompts'))) throw new HttpError(503, 'Chưa cài AI cho hệ thống', 'no_ai');
+  try {
+    const log = await withAi({ replay: { k: 'prompts' } }, () => suggestPrompts(env, []));
+    return json({ log });
+  } catch (e) {
+    if (isQueued(e)) return json({ log: [e.message] });
+    throw e;
+  }
 }
 
 // POST /api/assistant/prompts/:sid/accept | dismiss: duyệt prompt đề xuất (chấp nhận thì thêm vào Prompt bổ sung, mã bs-NN)
