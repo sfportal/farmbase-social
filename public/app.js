@@ -2901,7 +2901,7 @@ function viewAccount() {
   bindPasswordForm(() => viewAccount());
   document.getElementById('out').onclick = logout;
   document.getElementById('outall').onclick = async () => {
-    if (!(await confirmBox('Đăng xuất mọi thiết bị?', 'Mọi máy tính và điện thoại đang đăng nhập tài khoản này sẽ phải đăng nhập lại.', 'Đăng xuất hết', true))) return;
+    if (!(await confirmBox('Đăng xuất mọi thiết bị?', 'Mọi máy tính và điện thoại đang đăng nhập tài khoản này sẽ phải đăng nhập lại. Các kết nối Claude do tài khoản này cho phép cũng bị ngắt.', 'Đăng xuất hết', true))) return;
     await api('/api/auth/logout-all', { method: 'POST' }).catch(() => {});
     me = null; go('dang-nhap');
   };
@@ -3435,7 +3435,7 @@ async function viewApi() {
       <ol class="small"><li>Trên claude.ai hoặc Claude Desktop: Cài đặt › Connectors › Thêm connector tùy chỉnh, đặt tên "FarmBase Social", dán địa chỉ trên, bấm Thêm rồi Kết nối.</li>
         <li>Claude mở trang FarmBase Social: đăng nhập bằng tài khoản Chủ hệ thống, chọn quyền, Fanpage, nhập lại mật khẩu, bấm Cho phép.</li>
         <li>Claude Code: <code>claude mcp add --transport http farmbase-social ${esc(co.mcp_url)}</code>, rồi gõ <code>/mcp</code> để đăng nhập.</li></ol>
-      <p class="muted small">Tắt ô "Cho phép kết nối Claude" là mọi kết nối Claude ngừng ngay. Bật lại thì kết nối cũ chạy tiếp (nếu Claude báo lỗi, bấm Kết nối lại trong Claude); muốn hủy hẳn, bấm Ngắt kết nối.</p>` : '<p class="muted small">Đang tắt: Claude không kết nối được, các kết nối cũ (nếu có) tạm ngừng.</p>'}
+      <p class="muted small">Tắt ô "Cho phép kết nối Claude" là mọi kết nối Claude ngừng ngay. Bật lại thì kết nối cũ chạy tiếp (nếu Claude báo lỗi, bấm Kết nối lại trong Claude); muốn hủy hẳn, bấm Ngắt kết nối.</p>` : '<p class="muted small">Đang tắt: Claude không kết nối được (Claude sẽ báo không truy cập được máy chủ MCP), các kết nối cũ (nếu có) tạm ngừng.</p>'}
       <h3>Kết nối đang có</h3>
       ${live.length ? `<div class="tscroll"><table class="cards"><thead><tr><th>Kết nối</th><th>Quyền, Fanpage</th><th>Dùng lần cuối</th><th></th></tr></thead><tbody>${live.map(coRow).join('')}</tbody></table></div>` : '<div class="muted small">Chưa có kết nối Claude nào.</div>'}
       ${dead.length ? `<details class="small"><summary>Kết nối đã ngắt gần đây (${dead.length})</summary><div class="tscroll"><table class="cards"><tbody>${dead.map(coRow).join('')}</tbody></table></div></details>` : ''}

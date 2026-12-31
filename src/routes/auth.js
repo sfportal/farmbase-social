@@ -64,7 +64,11 @@ export async function logout(request, env, user) {
 
 export async function logoutAll(request, env, user) {
   await env.DB.prepare('DELETE FROM social_sessions WHERE user_id = ?').bind(user.id).run();
-  await audit(env, request, user.id, 'logout_all', user.email);
+  // Ngắt luôn các kết nối Claude (OAuth) do tài khoản này cho phép.
+  const t = now();
+  const { results: grants } = await env.DB.prepare("UPDATE social_api_keys SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL AND scope IN ('oauth_read','oauth_write') RETURNING id").bind(t, user.id).all();
+  for (const g of grants) await env.DB.prepare('DELETE FROM social_oauth_tokens WHERE grant_id = ?').bind(g.id).run();
+  await audit(env, request, user.id, 'logout_all', user.email, grants.length ? { claude_disconnected: grants.length } : null);
   return json({ ok: true }, 200, { 'set-cookie': sessionCookie(request, '', 0) });
 }
 
