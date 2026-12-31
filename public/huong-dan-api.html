@@ -240,6 +240,8 @@ def farmbase():
 <section id="mcp"><h2>8. MCP cho Claude và tác tử AI</h2>
 <p>Máy chủ MCP theo chuẩn <b>Streamable HTTP</b> (JSON-RPC 2.0, không giữ phiên), xác thực bằng cùng mã API:</p>
 <pre><code>https://farmbase-social.sfportal.workers.dev/api/mcp</code></pre>
+<h3>Claude của chính Chủ hệ thống: đăng nhập OAuth, không cần mã</h3>
+<p>Khi Chủ hệ thống bật <b>Kết nối Claude</b> (trang Kết nối API, MCP), Claude (claude.ai, Claude Desktop, Cowork) thêm được FarmBase Social như một connector tùy chỉnh: dán địa chỉ <code>/api/mcp</code> ở trên, bấm Kết nối, đăng nhập tài khoản Chủ hệ thống, chọn quyền và Fanpage, nhập lại mật khẩu. Máy chủ hỗ trợ OAuth 2.1 (tự đăng ký ứng dụng RFC 7591, PKCE S256, mã truy cập 1 giờ, mã làm mới 30 ngày đổi mới mỗi lần), chỉ nhận địa chỉ trả về của Claude. Claude Code (<code>claude mcp add --transport http farmbase-social …/api/mcp</code>, rồi <code>/mcp</code>) dùng được khi Chủ hệ thống bật thêm ô Claude Code. Tắt kết nối Claude là mọi kết nối ngừng ngay. Quyền của kết nối giống mã API: không đăng, không duyệt, không xóa.</p>
 <h3>Claude Code</h3>
 <pre><code>claude mcp add --transport http farmbase-social https://farmbase-social.sfportal.workers.dev/api/mcp \
   --header "Authorization: Bearer fbk_MA_CUA_QUY_DOI_TAC"</code></pre>

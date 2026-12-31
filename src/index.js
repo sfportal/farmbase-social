@@ -27,6 +27,7 @@ import * as aud from './routes/audience.js';
 import * as clipReport from './routes/clip-report.js';
 import { runClipStats } from './lib/clip-stats.js';
 import * as webhooks from './routes/webhooks.js';
+import * as oauth from './routes/oauth.js';
 
 // [method, mẫu đường dẫn, hàm, tùy chọn]
 // machine: Cowork (Claude Desktop) gọi bằng mã kết nối Bearer, không cookie nên không cần kiểm tra cùng nguồn; mã kết nối chỉ mở được các API này ·
@@ -141,6 +142,17 @@ const ROUTES = [
   ['POST', '/api/v1/conversations/:id/reply', openapi.v1Reply, { api: 'read' }],
   ['POST', '/api/mcp', openapi.mcp, { api: 'read' }],
   ['GET', '/api/mcp', openapi.mcpGet, { public: true }],
+  // Kết nối Claude qua OAuth 2.1 cho /api/mcp (Chủ hệ thống bật, tắt; mặc định tắt). register, token, revoke do máy chủ Claude gọi.
+  ['POST', '/api/oauth/register', oauth.register, { public: true, external: true }],
+  ['GET', '/api/oauth/authorize', oauth.authorize, { public: true }],
+  ['POST', '/api/oauth/token', oauth.token, { public: true, external: true }],
+  ['POST', '/api/oauth/revoke', oauth.revoke, { public: true, external: true }],
+  ['GET', '/api/oauth/request', oauth.preview],
+  ['POST', '/api/oauth/approve', oauth.approve],
+  ['POST', '/api/oauth/deny', oauth.deny],
+  ['GET', '/api/claude-oauth', oauth.getSettings],
+  ['PUT', '/api/claude-oauth', oauth.saveSettings],
+  ['POST', '/api/claude-oauth/:id/revoke', oauth.revokeConnection],
   ['GET', '/api/huong-dan/lien-he', openapi.docsContact, { public: true }],
   ['GET', '/api/api-keys', openapi.listApiKeys],
   ['POST', '/api/api-keys', openapi.createApiKey],
@@ -292,6 +304,11 @@ export default {
     if (short && (request.method === 'GET' || request.method === 'HEAD')) {
       try { return await sat.redirect(request, env, short[1]); } catch (e) { console.error('redirect', e?.message); return Response.redirect(`${url.origin}/`, 302); }
     }
+    // Khám phá OAuth cho Claude (chỉ khi Chủ hệ thống bật kết nối Claude); đường dẫn khác trong /.well-known/ đi Assets.
+    if (url.pathname.startsWith('/.well-known/oauth-') && request.method === 'GET') {
+      try { const r = await oauth.wellKnown(request, env, url.pathname.replace(/\/+$/, '')); if (r) return r; } catch (e) { console.error('well-known', e?.message); }
+      return json({ error: 'Không tìm thấy', code: 'not_found' }, 404);
+    }
     if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
     let res;
     try {
@@ -306,6 +323,11 @@ export default {
     }
     const out = new Response(res.body, res);
     for (const [k, v] of Object.entries(SECURITY_HEADERS)) out.headers.set(k, v);
+    // MCP chưa có mã hợp lệ: chỉ cho Claude chỗ đọc thông tin OAuth để mở màn hình đăng nhập (RFC 9728).
+    if (out.status === 401 && url.pathname.replace(/\/+$/, '') === '/api/mcp') {
+      const on = await oauth.oauthCfg(env).then((c) => c.enabled).catch(() => false);
+      if (on) out.headers.set('www-authenticate', `Bearer resource_metadata="${url.origin}/.well-known/oauth-protected-resource/api/mcp"${request.headers.get('authorization') ? ', error="invalid_token"' : ''}`);
+    }
     return out;
   },
   // Lịch tự chạy hằng ngày (Cron), không bao giờ tự đăng bài; chỉ đọc nguồn công khai.
