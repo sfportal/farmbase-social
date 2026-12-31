@@ -19,6 +19,7 @@ const ACCESS_TTL = 3600;
 const REFRESH_TTL = 30 * 86400;
 const MAX_GRANTS = 10;
 const MAX_CLIENTS = 200;
+const MAX_PER_HOUR = 30;
 const HOSTED = ['https://claude.ai/api/mcp/auth_callback', 'https://claude.com/api/mcp/auth_callback'];
 export const OAUTH_SCOPES = ['read', 'write', 'inbox'];
 
@@ -94,6 +95,9 @@ export async function register(request, env) {
   const method = b.token_endpoint_auth_method || 'none';
   if (method !== 'none') return oerr('invalid_client_metadata', 'Chỉ hỗ trợ token_endpoint_auth_method none (ứng dụng công khai, PKCE)');
   const t = now();
+  // Chặn đăng ký dồn dập (D1 dùng chung với farmbase.vn, gói miễn phí giới hạn lượt ghi mỗi ngày): tối đa 30 ứng dụng mới mỗi giờ.
+  const hour = await env.DB.prepare('SELECT COUNT(*) AS n FROM social_oauth_clients WHERE created_at > ?').bind(t - 3600).first();
+  if (hour.n >= MAX_PER_HOUR) return oerr('temporarily_unavailable', 'Đăng ký quá nhiều trong 1 giờ, vui lòng thử lại sau', 429);
   // Dọn ứng dụng đăng ký quá 1 ngày mà chưa được cấp quyền (Claude đăng ký mới mỗi lần kết nối).
   await env.DB.prepare(`DELETE FROM social_oauth_clients WHERE created_at < ? AND last_used_at IS NULL AND id NOT IN (SELECT client_id FROM social_oauth_codes)`).bind(t - 86400).run();
   let n = await env.DB.prepare('SELECT COUNT(*) AS n FROM social_oauth_clients').first();
@@ -317,13 +321,22 @@ export async function revoke(request, env) {
 }
 
 // Xác thực mã truy cập Claude cho /api/mcp, /api/v1/*: trả dòng kết nối (như mã API) hoặc lỗi 401.
+// Ngắt mọi kết nối Claude của một tài khoản (đăng xuất mọi thiết bị, đổi mật khẩu). Trả số kết nối đã ngắt.
+export async function revokeUserGrants(env, userId) {
+  const { results } = await env.DB.prepare("UPDATE social_api_keys SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL AND scope IN ('oauth_read','oauth_write') RETURNING id").bind(now(), userId).all();
+  if (results.length) await env.DB.prepare("DELETE FROM social_oauth_tokens WHERE grant_id IN (SELECT id FROM social_api_keys WHERE user_id = ? AND scope IN ('oauth_read','oauth_write'))").bind(userId).run();
+  return results.length;
+}
+
 export async function oauthKeyRow(env, bearer) {
-  if (!(await oauthCfg(env)).enabled) throw new HttpError(401, 'Kết nối Claude đang tắt', 'oauth_off');
+  // Một câu truy vấn: mã còn hạn, kết nối chưa ngắt, người cấp còn là Chủ hệ thống, và cờ bật/tắt (on).
   const row = await env.DB.prepare(
-    `SELECT k.id AS key_id, k.name AS key_name, k.scope, k.last_used_at, u.id, u.email, u.name, u.role, u.status
+    `SELECT k.id AS key_id, k.name AS key_name, k.scope, k.last_used_at, u.id, u.email, u.name, u.role, u.status,
+       (SELECT json_extract(value, '$.enabled') FROM social_settings WHERE key = 'claude_oauth') AS on_flag
      FROM social_oauth_tokens o JOIN social_api_keys k ON k.id = o.grant_id JOIN social_users u ON u.id = k.user_id
      WHERE o.token_hash = ? AND o.kind = 'access' AND o.expires_at > ? AND k.revoked_at IS NULL AND k.scope IN ('oauth_read','oauth_write')`
   ).bind(await sha256(bearer), now()).first();
+  if (row && row.on_flag !== 1 && row.on_flag !== true) throw new HttpError(401, 'Kết nối Claude đang tắt', 'oauth_off');
   if (!row || row.status !== 'active' || row.role !== 'owner') throw new HttpError(401, 'Mã truy cập Claude không hợp lệ hoặc đã hết hạn', 'bad_token');
   return { ...row, scope: row.scope === 'oauth_write' ? 'api_write' : 'api_read', via: 'claude' };
 }

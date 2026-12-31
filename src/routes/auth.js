@@ -7,6 +7,7 @@ import {
   sessionCookie, publicUser, allowedPageIds,
 } from '../lib/auth.js';
 import { audit } from '../lib/audit.js';
+import { revokeUserGrants } from './oauth.js';
 import { getCookie } from '../lib/http.js';
 
 // Băm sẵn một mật khẩu giả để thời gian trả lời như nhau khi email không tồn tại.
@@ -64,7 +65,9 @@ export async function logout(request, env, user) {
 
 export async function logoutAll(request, env, user) {
   await env.DB.prepare('DELETE FROM social_sessions WHERE user_id = ?').bind(user.id).run();
-  await audit(env, request, user.id, 'logout_all', user.email);
+  // Ngắt luôn các kết nối Claude (OAuth) do tài khoản này cho phép.
+  const n = await revokeUserGrants(env, user.id);
+  await audit(env, request, user.id, 'logout_all', user.email, n ? { claude_disconnected: n } : null);
   return json({ ok: true }, 200, { 'set-cookie': sessionCookie(request, '', 0) });
 }
 
@@ -93,6 +96,8 @@ export async function changePassword(request, env, user) {
   // Đăng xuất các thiết bị khác, giữ phiên hiện tại.
   const token = getCookie(request, COOKIE);
   await env.DB.prepare('DELETE FROM social_sessions WHERE user_id = ? AND id != ?').bind(user.id, await sha256(token)).run();
-  await audit(env, request, user.id, 'password_changed', user.email);
+  // Đổi mật khẩu (thường do nghi bị lộ) thì ngắt luôn kết nối Claude; Quý khách kết nối lại trong Claude.
+  const n = await revokeUserGrants(env, user.id);
+  await audit(env, request, user.id, 'password_changed', user.email, n ? { claude_disconnected: n } : null);
   return json({ ok: true, user: publicUser({ ...user, must_change_password: 0 }) });
 }
