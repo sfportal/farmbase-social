@@ -5,6 +5,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { HttpError, now } from './http.js';
 import { sha256 } from './crypto.js';
+import { wakeSoon } from './ai-wake.js';
 
 export const aiCtx = new AsyncLocalStorage();
 export const withAi = (ctx, fn) => aiCtx.run(ctx, fn);
@@ -87,6 +88,7 @@ export async function viaConnector(env, { task, system, prompt, maxTokens }) {
       ON CONFLICT(key) DO UPDATE SET status = 'moi', result = NULL, done_by = NULL, claimed_at = NULL, done_at = NULL, replay = excluded.replay, created_at = excluded.created_at`)
       .bind(key, task, grp, ctx.page_id || null, system, prompt, maxTokens, bg ? JSON.stringify(ctx.replay) : null, t).run();
     const fresh = await env.DB.prepare('SELECT id FROM social_ai_jobs WHERE key = ?').bind(key).first();
+    wakeSoon(env); // bật "Tự gọi Claude" thì mở phiên Claude làm ngay (tối đa 1 lần mỗi 3 phút)
     throw queued(bg, fresh?.id);
   }
   throw queued(bg, row?.id);

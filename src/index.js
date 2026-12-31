@@ -29,6 +29,7 @@ import { runClipStats } from './lib/clip-stats.js';
 import * as webhooks from './routes/webhooks.js';
 import * as oauth from './routes/oauth.js';
 import * as aiSettings from './routes/ai-settings.js';
+import { bgCtx, wakeSoon } from './lib/ai-wake.js';
 
 // [method, mẫu đường dẫn, hàm, tùy chọn]
 // machine: Cowork (Claude Desktop) gọi bằng mã kết nối Bearer, không cookie nên không cần kiểm tra cùng nguồn; mã kết nối chỉ mở được các API này ·
@@ -156,6 +157,8 @@ const ROUTES = [
   ['POST', '/api/claude-oauth/:id/revoke', oauth.revokeConnection],
   ['GET', '/api/ai-settings', aiSettings.getAiSettings],
   ['PUT', '/api/ai-settings', aiSettings.saveAiSettings],
+  ['PUT', '/api/ai-settings/wake', aiSettings.saveWake],
+  ['POST', '/api/ai-settings/wake/test', aiSettings.testWake],
   ['GET', '/api/ai-jobs/:id/status', aiSettings.jobStatus],
   ['POST', '/api/ai-jobs/:id/api', aiSettings.jobRunApi],
   ['POST', '/api/ai-jobs/:id/cancel', aiSettings.jobCancel],
@@ -298,7 +301,7 @@ async function handleApi(request, env) {
   return handler(request, env, user, ...params);
 }
 
-export default {
+const app = {
   async fetch(request, env, ctx) {
     if (ctx) ctxOf.set(request, ctx);
     const url = new URL(request.url);
@@ -344,10 +347,17 @@ export default {
     const m = d.getUTCMinutes();
     const run = (name, p) => ctx.waitUntil(p.catch((e) => console.error(name, e?.message)));
     run('webhooks', webhooks.retryDue(env)); // gửi lại webhook lỗi đã tới hạn, dọn nhật ký cũ
+    wakeSoon(env, { reason: 'cron' }); // còn việc AI chưa ai nhận thì gọi Claude (nếu bật Tự gọi Claude)
     if (h === 0 && m < 10) return run('assistant', assistant.runDaily(env));
     if (h === 22 && m >= 10 && m < 30) return run('videos', videos.runVideos(env));
     if ((h === 22 && m >= 40) || (h === 23 && m >= 10)) return run('competitors', competitors.runCompetitors(env, { staleHours: 20 }));
     if (h === 0 && m >= 40) run('ai-fallback', aiSettings.fallbackDue(env));
     return run('clips', runClipStats(env));
   },
+};
+
+// Ngữ cảnh chạy nền (ctx.waitUntil) cho việc gọi Claude sau khi đã trả lời (src/lib/ai-wake.js).
+export default {
+  fetch: (request, env, ctx) => bgCtx.run(ctx || null, () => app.fetch(request, env, ctx)),
+  scheduled: (event, env, ctx) => bgCtx.run(ctx || null, () => app.scheduled(event, env, ctx)),
 };
