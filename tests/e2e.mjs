@@ -194,7 +194,7 @@ function sql(command) {
 
 // Làm sạch D1 cục bộ và thêm 2 Fanpage giả để thử phân quyền.
 // Chạy lại nhiều lần được: xóa cả dữ liệu do lần chạy trước tạo (giữ 11 đối thủ, mẫu quảng cáo có sẵn trong migration).
-sql("PRAGMA defer_foreign_keys = ON; DELETE FROM social_webhook_deliveries; DELETE FROM social_webhooks; DELETE FROM social_sat_clicks; DELETE FROM social_sat_links; DELETE FROM social_sat_posts; DELETE FROM social_sat_items; DELETE FROM social_sat_accounts; DELETE FROM social_sat_channels; DELETE FROM social_design_request_files; DELETE FROM social_design_requests; DELETE FROM social_media; DELETE FROM social_videos; DELETE FROM social_competitor_items WHERE source != 'manual' OR created_by IS NOT NULL OR competitor_id IN (SELECT id FROM social_competitors WHERE created_by IS NOT NULL); DELETE FROM social_competitors WHERE created_by IS NOT NULL; UPDATE social_competitors SET last_fetch_at = NULL, last_error = NULL, feed_url = NULL, feed_type = NULL; DELETE FROM social_design_files; DELETE FROM social_design_jobs; DELETE FROM social_api_keys; DELETE FROM social_topic_suggestions; DELETE FROM social_plans; DELETE FROM social_knowledge; UPDATE social_content SET topic_id = NULL; DELETE FROM social_topics; DELETE FROM social_sources; DELETE FROM social_messages; DELETE FROM social_conversations; DELETE FROM social_settings; DELETE FROM social_content; DELETE FROM social_sessions; DELETE FROM social_user_pages; DELETE FROM social_oauth_states; DELETE FROM social_audit_log; DELETE FROM social_pages; DELETE FROM social_users;");
+sql("PRAGMA defer_foreign_keys = ON; DELETE FROM social_webhook_deliveries; DELETE FROM social_webhooks; DELETE FROM social_sat_clicks; DELETE FROM social_sat_links; DELETE FROM social_sat_posts; DELETE FROM social_sat_items; DELETE FROM social_sat_accounts; DELETE FROM social_sat_channels; DELETE FROM social_design_request_files; DELETE FROM social_design_requests; DELETE FROM social_media; DELETE FROM social_videos; DELETE FROM social_competitor_items WHERE source != 'manual' OR created_by IS NOT NULL OR competitor_id IN (SELECT id FROM social_competitors WHERE created_by IS NOT NULL); DELETE FROM social_competitors WHERE created_by IS NOT NULL; UPDATE social_competitors SET last_fetch_at = NULL, last_error = NULL, feed_url = NULL, feed_type = NULL; DELETE FROM social_design_files; DELETE FROM social_design_jobs; DELETE FROM social_oauth_tokens; DELETE FROM social_oauth_codes; DELETE FROM social_oauth_clients; DELETE FROM social_api_keys; DELETE FROM social_topic_suggestions; DELETE FROM social_plans; DELETE FROM social_knowledge; UPDATE social_content SET topic_id = NULL; DELETE FROM social_topics; DELETE FROM social_sources; DELETE FROM social_messages; DELETE FROM social_conversations; DELETE FROM social_settings; DELETE FROM social_content; DELETE FROM social_sessions; DELETE FROM social_user_pages; DELETE FROM social_oauth_states; DELETE FROM social_audit_log; DELETE FROM social_pages; DELETE FROM social_users;");
 const KEY = 'khoa-thu-nghiem-chi-dung-tren-may';
 const encA = await encryptSecret('ma-trang-111', KEY);
 const encB = await encryptSecret('ma-trang-222', KEY);
@@ -1340,9 +1340,10 @@ step('lịch đăng: gửi duyệt, từ chối, duyệt đăng ảnh, chọn Tr
   r = await ax(rk, '/api/mcp', { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'create_post', arguments: { page_id: '111', message: 'Thử ghi bằng mã đọc' } } });
   assert.equal(r.data.result.isError, true);
   r = await ax(wk, '/api/mcp', { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'create_post', arguments: { page_id: '111', message: 'Bài thử tạo qua MCP cho Fanpage A' } } });
-  assert.equal(r.data.result.structuredContent.posts[0].status, 'pending', JSON.stringify(r.data));
+  assert.equal(JSON.parse(r.data.result.content[0].text).posts[0].status, 'pending', JSON.stringify(r.data));
+  assert.ok(!r.data.result.content[0].text.includes('\n') && !r.data.result.content[0].text.includes(':null'), 'MCP trả JSON gọn, bỏ trường null');
   r = await ax(wk, '/api/mcp', { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'list_pages', arguments: {} } });
-  assert.ok(['111', '222'].every((id) => r.data.result.structuredContent.pages.some((p) => p.id === id)), 'mã không giới hạn thấy mọi Fanpage');
+  assert.ok(['111', '222'].every((id) => JSON.parse(r.data.result.content[0].text).pages.some((p) => p.id === id)), 'mã không giới hạn thấy mọi Fanpage');
   assert.equal((await ax(wk, '/api/mcp', { jsonrpc: '2.0', id: 6, method: 'khong/co' })).data.error.code, -32601);
   assert.equal((await fetch(`${BASE}/api/mcp`)).status, 405);
 
@@ -1389,7 +1390,7 @@ step('lịch đăng: gửi duyệt, từ chối, duyệt đăng ảnh, chọn Tr
   r = await ax(wk, '/api/mcp', { jsonrpc: '2.0', id: 7, method: 'tools/list' });
   assert.ok(['import_media', 'create_posts', 'update_post', 'submit_post', 'suggest_times', 'list_media'].every((n) => r.data.result.tools.some((t) => t.name === n)));
   r = await ax(wk, '/api/mcp', { jsonrpc: '2.0', id: 8, method: 'tools/call', params: { name: 'create_post', arguments: { page_id: '111', message: 'Reels thử tạo qua MCP kèm clip', media_ids: [clip.id], as_reel: true, scheduled_at: when, action: 'draft' } } });
-  assert.equal(r.data.result.structuredContent.posts[0].status, 'draft', JSON.stringify(r.data));
+  assert.equal(JSON.parse(r.data.result.content[0].text).posts[0].status, 'draft', JSON.stringify(r.data));
   r = await ax(wk, '/api/mcp', { jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'import_media', arguments: { page_id: '111', url: 'http://example.com/a.mp4' } } });
   assert.equal(r.data.result.isError, true, 'chỉ nhập từ https');
   r = await ax(rk, '/api/mcp', { jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name: 'import_media', arguments: { page_id: '111', url: 'https://example.com/a.mp4' } } });
@@ -1428,6 +1429,181 @@ step('lịch đăng: gửi duyệt, từ chối, duyệt đăng ảnh, chọn Tr
   assert.equal((await owner.req(`/api/api-keys/${wid}/revoke`, { method: 'POST' })).status, 200);
   assert.equal((await ax(wk, '/api/v1/pages')).status, 401, 'mã đã thu hồi');
   step('API mở và MCP: mã chỉ đọc, mã ghi, giới hạn Fanpage, bài qua API chờ duyệt, tải clip, Reels hẹn giờ, sửa, gửi duyệt, tạo hàng loạt, MCP, thu hồi mã, đúng quyền');
+}
+
+
+// 10f3a. Kết nối Claude qua OAuth 2.1: Chủ hệ thống bật, tắt; đăng ký ứng dụng, PKCE, cấp quyền có mật khẩu, mã truy cập, làm mới, thu hồi
+{
+  const { createHash, randomBytes } = await import('node:crypto');
+  const b64u = (b) => b.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const pkce = () => { const verifier = b64u(randomBytes(32)); return { verifier, challenge: b64u(createHash('sha256').update(verifier).digest()) }; };
+  const CB = 'https://claude.ai/api/mcp/auth_callback';
+  const MCP = `${BASE}/api/mcp`;
+  const raw = (path, init = {}) => fetch(`${BASE}${path}`, { redirect: 'manual', ...init });
+  const jpost = (path, body) => raw(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(async (x) => ({ status: x.status, data: await x.json().catch(() => null), headers: x.headers }));
+  const form = (body) => raw('/api/oauth/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(body).toString() }).then(async (x) => ({ status: x.status, data: await x.json(), headers: x.headers }));
+  const mcp = (tok, method, params = {}) => raw('/api/mcp', { method: 'POST', headers: { authorization: `Bearer ${tok}`, 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) }).then(async (x) => ({ status: x.status, data: await x.json(), headers: x.headers }));
+  const mgr = new Client();
+  await mgr.req('/api/auth/login', { method: 'POST', body: { email: 'quanly-ai@example.test', password: 'QuanLy-AI-2026' } });
+
+  // Mặc định tắt: không lộ trang khám phá, không đăng ký, MCP không mời đăng nhập
+  assert.equal((await raw('/.well-known/oauth-authorization-server')).status, 404, 'mặc định tắt');
+  assert.equal((await raw('/.well-known/oauth-protected-resource/api/mcp')).status, 404);
+  assert.equal((await jpost('/api/oauth/register', { redirect_uris: [CB] })).status, 403, 'tắt thì không đăng ký ứng dụng');
+  let x = await raw('/api/mcp', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+  assert.equal(x.status, 401); assert.equal(x.headers.get('www-authenticate'), null);
+  assert.equal((await form({ grant_type: 'refresh_token', refresh_token: 'fbr_x' })).data.error, 'invalid_grant');
+  assert.equal((await mgr.req('/api/claude-oauth')).status, 403, 'chỉ Chủ hệ thống xem');
+  assert.equal((await mgr.req('/api/claude-oauth', { method: 'PUT', body: { enabled: true } })).status, 403, 'chỉ Chủ hệ thống bật');
+  assert.equal((await owner.req('/api/claude-oauth', { method: 'PUT', body: { enabled: true }, origin: false })).status, 403, 'bật phải từ chính trang (CSRF)');
+  r = await owner.req('/api/claude-oauth');
+  assert.equal(r.data.enabled, false); assert.equal(r.data.mcp_url, MCP);
+
+  // Bật: trang khám phá đúng chuẩn (RFC 9728, RFC 8414), 401 có resource_metadata
+  r = await owner.req('/api/claude-oauth', { method: 'PUT', body: { enabled: true } });
+  assert.deepEqual(r.data, { enabled: true, loopback: false });
+  let meta = await (await raw('/.well-known/oauth-protected-resource/api/mcp')).json();
+  assert.equal(meta.resource, MCP); assert.deepEqual(meta.authorization_servers, [BASE]);
+  meta = await (await raw('/.well-known/oauth-authorization-server')).json();
+  assert.equal(meta.issuer, BASE); assert.deepEqual(meta.code_challenge_methods_supported, ['S256']); assert.deepEqual(meta.token_endpoint_auth_methods_supported, ['none']);
+  assert.equal(meta.registration_endpoint, `${BASE}/api/oauth/register`);
+  x = await raw('/api/mcp', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+  assert.equal(x.headers.get('www-authenticate'), `Bearer resource_metadata="${BASE}/.well-known/oauth-protected-resource/api/mcp"`);
+  x = await raw('/api/mcp', { method: 'POST', headers: { authorization: 'Bearer fbo_' + 'x'.repeat(43), 'content-type': 'application/json' }, body: '{}' });
+  assert.match(x.headers.get('www-authenticate'), /error="invalid_token"/);
+  assert.equal((await raw('/.well-known/khac')).status, 200, 'đường dẫn .well-known khác vẫn đi Assets');
+
+  // Đăng ký ứng dụng: chỉ địa chỉ trả về của Claude, chỉ ứng dụng công khai
+  assert.equal((await jpost('/api/oauth/register', { redirect_uris: ['https://ke-xau.example/cb'] })).data.error, 'invalid_redirect_uri', 'không nhận địa chỉ lạ');
+  assert.equal((await jpost('/api/oauth/register', { redirect_uris: ['https://claude.ai.ke-xau.example/api/mcp/auth_callback'] })).data.error, 'invalid_redirect_uri');
+  assert.equal((await jpost('/api/oauth/register', { redirect_uris: ['http://localhost:3000/khac'] })).data.error, 'invalid_redirect_uri', 'loopback chỉ /callback');
+  assert.equal((await jpost('/api/oauth/register', { redirect_uris: [CB], token_endpoint_auth_method: 'client_secret_basic' })).data.error, 'invalid_client_metadata');
+  r = await jpost('/api/oauth/register', { redirect_uris: [CB], client_name: 'Claude <script>' });
+  assert.equal(r.status, 201, JSON.stringify(r.data)); assert.equal(r.data.client_name, 'Claude script');
+  const clientId = r.data.client_id;
+  const authQ = (over = {}) => { const p = pkce(); return { p, q: new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: CB, code_challenge: p.challenge, code_challenge_method: 'S256', state: 'trang-thai-1', scope: 'read write', resource: MCP, ...over }) }; };
+
+  // /authorize chuyển sang màn hình cấp quyền trong ứng dụng
+  let a = authQ();
+  x = await raw(`/api/oauth/authorize?${a.q}`);
+  assert.equal(x.status, 302); assert.equal(x.headers.get('location'), `${BASE}/#/ket-noi-claude?${a.q}`);
+  // Xem trước: chỉ Chủ hệ thống, kiểm tra ứng dụng, địa chỉ trả về, PKCE, resource
+  assert.equal((await mgr.req(`/api/oauth/request?${a.q}`)).status, 403, 'Quản lý không cấp quyền Claude');
+  assert.equal((await new Client().req(`/api/oauth/request?${a.q}`)).status, 401);
+  r = await owner.req(`/api/oauth/request?${a.q}`);
+  assert.equal(r.status, 200, JSON.stringify(r.data)); assert.equal(r.data.redirect_host, 'claude.ai'); assert.equal(r.data.loopback, false); assert.ok(['111', '222'].every((id) => r.data.pages.some((p) => p.id === id)));
+  assert.equal((await owner.req(`/api/oauth/request?${authQ({ client_id: 'fbc_khongco' }).q}`)).data.code, 'bad_client');
+  assert.equal((await owner.req(`/api/oauth/request?${authQ({ redirect_uri: 'https://claude.com/api/mcp/auth_callback' }).q}`)).data.code, 'bad_redirect', 'địa chỉ chưa đăng ký');
+  r = await owner.req(`/api/oauth/request?${authQ({ code_challenge_method: 'plain' }).q}`);
+  assert.equal(r.data.code, 'invalid_request'); assert.ok(r.data.redirect.startsWith(`${CB}?error=invalid_request`) && r.data.redirect.includes('state=trang-thai-1'), 'lỗi PKCE báo về Claude');
+  assert.equal((await owner.req(`/api/oauth/request?${authQ({ resource: 'https://may-khac.example/mcp' }).q}`)).data.code, 'invalid_target');
+
+  // Cho phép: phải từ chính trang, nhập đúng mật khẩu, Fanpage hợp lệ
+  const params = Object.fromEntries(a.q);
+  assert.equal((await owner.req('/api/oauth/approve', { method: 'POST', body: { params, password: NEW_ADMIN_PW }, origin: false })).status, 403, 'chống CSRF');
+  assert.equal((await mgr.req('/api/oauth/approve', { method: 'POST', body: { params, password: 'QuanLy-AI-2026' } })).status, 403);
+  r = await owner.req('/api/oauth/approve', { method: 'POST', body: { params, password: 'sai-mat-khau-1' } });
+  assert.equal(r.data.code, 'bad_password', JSON.stringify(r.data));
+  assert.equal((await owner.req('/api/oauth/approve', { method: 'POST', body: { params, password: NEW_ADMIN_PW, page_ids: ['999'] } })).data.code, 'bad_page');
+  r = await owner.req('/api/oauth/approve', { method: 'POST', body: { params, password: NEW_ADMIN_PW, scope: 'read', page_ids: ['111'] } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  let back = new URL(r.data.redirect);
+  assert.equal(back.origin + back.pathname, CB); assert.equal(back.searchParams.get('state'), 'trang-thai-1');
+  const code1 = back.searchParams.get('code');
+  // Đổi mã: PKCE, đúng ứng dụng, đúng địa chỉ trả về, dùng 1 lần
+  assert.equal((await form({ grant_type: 'authorization_code', code: code1, client_id: clientId, redirect_uri: CB, code_verifier: pkce().verifier })).data.error, 'invalid_grant', 'sai PKCE');
+  assert.equal((await form({ grant_type: 'authorization_code', code: code1, client_id: 'fbc_khac', redirect_uri: CB, code_verifier: a.p.verifier })).data.error, 'invalid_grant', 'sai ứng dụng');
+  assert.equal((await form({ grant_type: 'password', username: 'a', password: 'b' })).data.error, 'unsupported_grant_type');
+  r = await form({ grant_type: 'authorization_code', code: code1, client_id: clientId, redirect_uri: CB, code_verifier: a.p.verifier });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.token_type, 'Bearer'); assert.equal(r.data.expires_in, 3600); assert.equal(r.data.scope, 'read'); assert.equal(r.headers.get('cache-control'), 'no-store');
+  assert.match(r.data.access_token, /^fbo_/); assert.match(r.data.refresh_token, /^fbr_/);
+  let tok = r.data;
+  // Claude dùng MCP: chỉ đọc, chỉ Fanpage đã chọn
+  r = await mcp(tok.access_token, 'tools/list');
+  assert.ok(r.data.result.tools.some((t) => t.name === 'list_posts') && !r.data.result.tools.some((t) => t.name === 'create_post' || t.name === 'reply_conversation'), 'quyền đọc không thấy công cụ ghi, tin nhắn');
+  r = await mcp(tok.access_token, 'tools/call', { name: 'list_pages', arguments: {} });
+  assert.deepEqual(JSON.parse(r.data.result.content[0].text).pages.map((p) => p.id), ['111']);
+  assert.equal(r.data.result.structuredContent, undefined, 'kết nối Claude không gửi bản trùng structuredContent');
+  r = await mcp(tok.access_token, 'tools/call', { name: 'create_post', arguments: { page_id: '111', message: 'Claude thử ghi bằng quyền đọc' } });
+  assert.equal(r.data.result.isError, true);
+  assert.equal((await raw('/api/v1/posts?page_id=222', { headers: { authorization: `Bearer ${tok.access_token}` } })).status, 404, 'Fanpage ngoài phạm vi');
+  assert.equal((await raw('/api/content', { headers: { authorization: `Bearer ${tok.access_token}` } })).status, 401, 'mã Claude không mở API nội bộ');
+  // Dùng lại mã cấp quyền: thu hồi cả kết nối (dấu hiệu bị lộ)
+  assert.equal((await form({ grant_type: 'authorization_code', code: code1, client_id: clientId, redirect_uri: CB, code_verifier: a.p.verifier })).data.error, 'invalid_grant');
+  assert.equal((await mcp(tok.access_token, 'tools/list')).status, 401, 'mã cấp quyền bị dùng lại thì ngắt kết nối');
+
+  // Kết nối quyền ghi, tin nhắn; làm mới mã (đổi mới mỗi lần, dùng lại mã cũ = ngắt)
+  const connect = async (body, over) => {
+    const z = authQ(over);
+    const ok = await owner.req('/api/oauth/approve', { method: 'POST', body: { params: Object.fromEntries(z.q), password: NEW_ADMIN_PW, ...body } });
+    assert.equal(ok.status, 200, JSON.stringify(ok.data));
+    const u = new URL(ok.data.redirect);
+    const t = await form({ grant_type: 'authorization_code', code: u.searchParams.get('code'), client_id: z.q.get('client_id'), redirect_uri: z.q.get('redirect_uri'), code_verifier: z.p.verifier });
+    assert.equal(t.status, 200, JSON.stringify(t.data));
+    return t.data;
+  };
+  tok = await connect({ scope: 'write', inbox: true });
+  assert.equal(tok.scope, 'read write inbox');
+  r = await mcp(tok.access_token, 'tools/call', { name: 'create_post', arguments: { page_id: '222', message: 'Bài Claude tạo qua OAuth. ' + 'Nội dung dài để thử cắt bớt khi liệt kê. '.repeat(12) } });
+  const made = JSON.parse(r.data.result.content[0].text);
+  assert.equal(made.posts[0].status, 'pending', r.data.result.content[0].text);
+  r = await mcp(tok.access_token, 'tools/call', { name: 'list_posts', arguments: { page_id: '222', limit: 5 } });
+  const lp = JSON.parse(r.data.result.content[0].text).posts.find((p) => p.id === made.posts[0].id);
+  assert.ok(lp.cut && lp.message.length <= 301, 'MCP: danh sách cắt nội dung dài để đỡ tốn token');
+  r = await mcp(tok.access_token, 'tools/call', { name: 'get_post', arguments: { id: made.posts[0].id } });
+  assert.ok(JSON.parse(r.data.result.content[0].text).post.message.length > 400, 'get_post xem đủ');
+  r = await form({ grant_type: 'refresh_token', refresh_token: tok.refresh_token, client_id: clientId });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const tok2 = r.data;
+  assert.notEqual(tok2.refresh_token, tok.refresh_token);
+  assert.equal((await mcp(tok.access_token, 'tools/list')).status, 401, 'mã truy cập cũ hết hiệu lực sau khi làm mới');
+  assert.equal((await mcp(tok2.access_token, 'tools/list')).status, 200);
+  assert.equal((await form({ grant_type: 'refresh_token', refresh_token: tok.refresh_token })).data.error, 'invalid_grant', 'mã làm mới cũ');
+  assert.equal((await mcp(tok2.access_token, 'tools/list')).status, 401, 'dùng lại mã làm mới cũ thì ngắt cả kết nối');
+
+  // Tắt chung: mọi kết nối ngừng ngay; bật lại thì chạy tiếp. Ngắt từng kết nối, Claude tự thu hồi (RFC 7009).
+  tok = await connect({ scope: 'read' });
+  r = await owner.req('/api/claude-oauth', { method: 'PUT', body: { enabled: false } });
+  x = await mcp(tok.access_token, 'tools/list');
+  assert.equal(x.status, 401); assert.equal(x.data.code, 'oauth_off');
+  assert.equal((await form({ grant_type: 'refresh_token', refresh_token: tok.refresh_token })).data.error, 'invalid_grant');
+  assert.equal((await owner.req(`/api/oauth/request?${authQ().q}`)).data.code, 'oauth_off');
+  await owner.req('/api/claude-oauth', { method: 'PUT', body: { enabled: true } });
+  assert.equal((await mcp(tok.access_token, 'tools/list')).status, 200, 'bật lại thì kết nối cũ chạy tiếp');
+  r = await owner.req('/api/claude-oauth');
+  const live = r.data.items.filter((k) => !k.revoked_at);
+  assert.equal(live.length, 1); assert.equal(live[0].redirect_host, 'claude.ai'); assert.ok(live[0].last_used_at);
+  assert.ok(r.data.items.filter((k) => k.revoked_at).length >= 2, 'kết nối bị ngắt vẫn hiện để đối chiếu');
+  assert.equal((await mgr.req(`/api/claude-oauth/${live[0].id}/revoke`, { method: 'POST' })).status, 403);
+  assert.equal((await owner.req(`/api/claude-oauth/${live[0].id}/revoke`, { method: 'POST' })).status, 200);
+  assert.equal((await mcp(tok.access_token, 'tools/list')).status, 401, 'Chủ hệ thống ngắt kết nối');
+  assert.equal((await owner.req(`/api/claude-oauth/${live[0].id}/revoke`, { method: 'POST' })).status, 404);
+  tok = await connect({});
+  x = await raw('/api/oauth/revoke', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: `token=${tok.refresh_token}` });
+  assert.equal(x.status, 200);
+  assert.equal((await mcp(tok.access_token, 'tools/list')).status, 401, 'Claude tự ngắt kết nối');
+  // Mã API thường không lẫn với kết nối Claude
+  assert.ok(!(await owner.req('/api/api-keys')).data.items.some((k) => k.prefix === 'claude'));
+
+  // Claude Code (localhost): tắt mặc định; bật thì khớp mọi cổng
+  r = await jpost('/api/oauth/register', { redirect_uris: ['http://127.0.0.1:3118/callback', 'http://localhost:3118/callback'], client_name: 'Claude Code' });
+  const loopId = r.data.client_id;
+  const lq = { client_id: loopId, redirect_uri: 'http://127.0.0.1:5555/callback' };
+  assert.equal((await owner.req(`/api/oauth/request?${authQ(lq).q}`)).data.code, 'loopback_off');
+  await owner.req('/api/claude-oauth', { method: 'PUT', body: { loopback: true } });
+  r = await owner.req(`/api/oauth/request?${authQ(lq).q}`);
+  assert.equal(r.data.loopback, true, JSON.stringify(r.data));
+  assert.equal((await owner.req(`/api/oauth/request?${authQ({ ...lq, redirect_uri: 'http://127.0.0.2:5555/callback' }).q}`)).data.code, 'bad_redirect');
+  tok = await connect({}, lq);
+  assert.equal((await mcp(tok.access_token, 'tools/list')).status, 200);
+  r = await owner.req('/api/oauth/deny', { method: 'POST', body: { params: Object.fromEntries(authQ().q) } });
+  assert.ok(r.data.redirect.startsWith(`${CB}?error=access_denied`));
+  r = await owner.req('/api/audit?summary=0');
+  const acts = (r.data.entries || []).map((l) => l.action);
+  assert.ok(acts.includes('claude_connected') && acts.includes('claude_disconnected') && acts.includes('claude_oauth_settings'), 'ghi nhật ký');
+  await owner.req('/api/claude-oauth', { method: 'PUT', body: { loopback: false } });
+  step('kết nối Claude qua OAuth: mặc định tắt, chỉ Chủ hệ thống bật, PKCE, nhập lại mật khẩu, chỉ địa chỉ của Claude, quyền theo lựa chọn, làm mới đổi mã, dùng lại mã thì ngắt, tắt chung, ngắt từng kết nối, MCP gọn token');
 }
 
 // 10f3b. Webhook đi cho bên thứ ba: báo tin nhắn, bình luận mới có chữ ký; mã API quyền tin nhắn đọc và trả lời khách
@@ -1671,7 +1847,7 @@ step('lịch đăng: gửi duyệt, từ chối, duyệt đăng ảnh, chọn Tr
   assert.equal((await viewer.req(`/api/design-requests/${vid}/cancel`, { method: 'POST' })).status, 200);
   r = await cj(key, '/api/cowork/requests');
   assert.ok(!r.data.items.some((x) => x.id === vid), 'đã hủy thì không đến Cowork');
-  r = await owner.req('/api/audit?limit=200');
+  r = await owner.req('/api/audit?summary=0');
   assert.ok(['design_req_sent', 'design_req_revise', 'design_req_cancelled', 'cowork_req_delivered', 'cowork_req_released'].every((a) => r.data.entries.some((e) => e.action === a)), 'ghi nhật ký yêu cầu thiết kế');
   step('yêu cầu thiết kế: gửi prompt kèm zip, Cowork nhận, tải hình, giao, yêu cầu sửa, trả việc, giới hạn số lần theo nhân sự, đúng quyền');
 }
@@ -2234,6 +2410,68 @@ for (const [label, viewport] of [['may-tinh', { width: 1366, height: 860 }], ['d
   await page.waitForSelector('.modal .mprev');
   await page.screenshot({ path: `test-output/${label}-kho-media-chi-tiet.png` });
   await page.keyboard.press('Escape');
+  // Kết nối Claude (OAuth): khối bật tắt trên trang Kết nối API, MCP và màn hình cho phép
+  {
+    const { createHash, randomBytes } = await import('node:crypto');
+    const b64u = (b) => b.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    const CB = 'https://claude.ai/api/mcp/auth_callback';
+    const reg = await (await fetch(`${BASE}/api/oauth/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ redirect_uris: [CB], client_name: 'Claude' }) })).json();
+    const link = () => { const v = b64u(randomBytes(32)); return `${BASE}/api/oauth/authorize?${new URLSearchParams({ response_type: 'code', client_id: reg.client_id, redirect_uri: CB, code_challenge: b64u(createHash('sha256').update(v).digest()), code_challenge_method: 'S256', state: 's1', resource: `${BASE}/api/mcp` })}`; };
+    const hits = [];
+    await ctx.route('https://claude.ai/**', (route) => { hits.push(route.request().url()); route.fulfill({ status: 200, contentType: 'text/html', body: '<p>Claude</p>' }); });
+    await page.goto(`${BASE}/#/ket-noi-api`);
+    await page.waitForSelector('#claude #coon:checked');
+    assert.ok(await page.isVisible('#courl'), 'đang bật thì hiện địa chỉ connector');
+    await page.locator('#claude').screenshot({ path: `test-output/${label}-ket-noi-claude-quan-ly.png` });
+    // Màn hình cho phép: sai mật khẩu báo lỗi, đúng thì quay về Claude kèm mã
+    await page.goto(link());
+    await page.waitForSelector('#cf');
+    const ovc = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    assert.ok(ovc <= 1, `${label} màn hình cho phép Claude: tràn ngang ${ovc}px`);
+    await page.screenshot({ path: `test-output/${label}-ket-noi-claude-cho-phep.png`, fullPage: true });
+    const nErr = errors.length;
+    await page.fill('#cpw', 'sai-mat-khau-9');
+    await page.click('#cok');
+    await page.waitForSelector('#cmsg .alert.err');
+    await page.waitForTimeout(200);
+    errors.splice(nErr, errors.length - nErr, ...errors.slice(nErr).filter((e) => !/status of 400/.test(e))); // sai mật khẩu: trình duyệt ghi lỗi 400 là đúng
+    await page.fill('#cpw', NEW_ADMIN_PW);
+    await page.click('#cok');
+    await page.waitForURL((u) => u.hostname === 'claude.ai');
+    assert.ok(/[?&]code=/.test(hits.at(-1)) && /state=s1/.test(hits.at(-1)), 'cho phép thì về Claude kèm mã');
+    // Từ chối
+    await page.goto(link());
+    await page.waitForSelector('#cno');
+    await page.click('#cno');
+    await page.waitForURL((u) => u.hostname === 'claude.ai');
+    assert.ok(/error=access_denied/.test(hits.at(-1)));
+    // Chưa đăng nhập: đăng nhập xong quay lại đúng màn hình cho phép
+    const ctx2 = await browser.newContext({ viewport, deviceScaleFactor: 1 });
+    const p2 = await ctx2.newPage();
+    p2.on('pageerror', (e) => errors.push(`${label} claude: ${e.message}`));
+    await p2.goto(link());
+    await p2.waitForSelector('#email');
+    await p2.fill('#email', ADMIN.email); await p2.fill('#password', NEW_ADMIN_PW); await p2.click('button.btn');
+    await p2.waitForSelector('#cf');
+    // Quản lý không cho phép được
+    await p2.evaluate(() => fetch('/api/auth/logout', { method: 'POST' }));
+    await p2.goto(`${BASE}/`); await p2.reload();
+    await p2.waitForSelector('#email');
+    await p2.fill('#email', 'quanly-ai@example.test'); await p2.fill('#password', 'QuanLy-AI-2026'); await p2.click('button.btn');
+    await p2.waitForSelector('.stat');
+    await p2.goto(link());
+    await p2.waitForSelector('.consent .alert.err');
+    assert.match(await p2.textContent('.consent .alert.err'), /Chỉ Chủ hệ thống/);
+    await p2.screenshot({ path: `test-output/${label}-ket-noi-claude-quan-ly-bi-chan.png` });
+    await ctx2.close();
+    // Kết nối vừa cho phép hiện trong danh sách, ngắt được
+    await page.goto(`${BASE}/#/ket-noi-api`);
+    await page.waitForSelector('[data-corev]');
+    const nLive = await page.locator('[data-corev]').count();
+    await page.click('[data-corev]');
+    await page.click('.modal [data-yes]');
+    await page.waitForFunction((n) => document.querySelector('#claude') && document.querySelectorAll('[data-corev]').length === n - 1, nLive);
+  }
   await page.goto(`${BASE}/#/nhan-vien`);
   await page.waitForSelector('#view table'); // nút Thêm chỉ hoạt động sau khi tải xong danh sách
   await page.click('#add');

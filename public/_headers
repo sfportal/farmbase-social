@@ -1,0 +1,6 @@
+# Chống nhúng trang vào khung của trang khác (clickjacking), nhất là màn hình cho phép Claude kết nối.
+/*
+  X-Frame-Options: DENY
+  Content-Security-Policy: frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin

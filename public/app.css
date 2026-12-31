@@ -707,3 +707,4 @@ table.rep td.vname { white-space: normal; }
 .vtable { border-collapse: collapse; margin-top: 6px; }
 .vtable th, .vtable td { text-align: left; padding: 3px 24px 3px 0; border-bottom: 1px solid var(--line); }
 @media (max-width: 720px) { .vname { min-width: 0; } }
+.auth .card.consent { max-width: 540px; }

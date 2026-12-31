@@ -2797,6 +2797,7 @@ const ACTIONS = {
   cowork_key_created: 'Tạo mã kết nối Cowork', cowork_key_revoked: 'Thu hồi mã kết nối Cowork', cowork_claimed: 'Cowork nhận việc thiết kế', cowork_uploaded: 'Cowork tải hình thiết kế', cowork_delivered: 'Cowork giao hình thiết kế', cowork_released: 'Cowork trả việc thiết kế',
   design_requested: 'Gửi bài cho Cowork thiết kế', design_revise: 'Yêu cầu Cowork sửa hình', design_more: 'Yêu cầu Cowork thêm phương án', design_used: 'Gắn hình Cowork vào bài', design_cancelled: 'Hủy việc thiết kế', plan_regenerated: 'Lập lại kế hoạch tuần', ai_revised: 'AI viết lại theo góp ý',
   design_req_sent: 'Gửi yêu cầu thiết kế cho Cowork', design_req_revise: 'Yêu cầu Cowork sửa thiết kế', design_req_cancelled: 'Hủy yêu cầu thiết kế', cowork_req_claimed: 'Cowork nhận yêu cầu thiết kế', cowork_req_uploaded: 'Cowork tải kết quả yêu cầu', cowork_req_delivered: 'Cowork giao yêu cầu thiết kế', cowork_req_released: 'Cowork trả yêu cầu thiết kế',
+  claude_connected: 'Cho phép Claude kết nối', claude_disconnected: 'Ngắt kết nối Claude', claude_oauth_settings: 'Bật, tắt kết nối Claude',
   pages_connected: 'Kết nối Fanpage', pages_connect_failed: 'Kết nối Fanpage lỗi', page_disconnected: 'Ngắt Fanpage',
 };
 
@@ -3408,7 +3409,7 @@ function bindCoworkKeys(v, reload) {
 // ---------- Kết nối API, MCP cho hệ thống bên ngoài (Chủ hệ thống) ----------
 async function viewApi() {
   layout('ket-noi-api', 'Kết nối API, MCP', 'Cho phần mềm khác, Claude hoặc đối tác truy cập FarmBase Social bằng mã API', '<div class="muted">Đang tải…</div>');
-  const [d, wh] = await Promise.all([api('/api/api-keys'), api('/api/webhooks')]);
+  const [d, wh, co] = await Promise.all([api('/api/api-keys'), api('/api/webhooks'), api('/api/claude-oauth')]);
   const v = document.getElementById('view');
   const base = location.origin;
   const pname = (id) => d.pages.find((p) => p.id === id)?.name || id;
@@ -3420,7 +3421,26 @@ async function viewApi() {
       <td><div class="row"><button class="btn ghost sm" data-whtest="${w.id}">Gửi thử</button><button class="btn ghost sm" data-whlog="${w.id}">Nhật ký</button>
         <button class="btn ghost sm" data-whact="${w.id}" data-on="${w.active ? 1 : 0}">${w.active ? 'Tạm dừng' : 'Bật lại'}</button><button class="btn ghost sm" data-whrot="${w.id}">Đổi khóa ký</button><button class="btn ghost sm danger" data-whdel="${w.id}">Xóa</button></div></td></tr>
       <tr hidden data-whbox="${w.id}"><td colspan="4"></td></tr>`;
-  v.innerHTML = `<section class="card"><h2>Tạo mã API</h2>
+  const coRow = (k) => `<tr><td data-l="Kết nối"><b>${esc(k.name)}</b><div class="muted small">${k.redirect_host ? esc(k.redirect_host) + ' · ' : ''}cho phép ${fmtTime(k.created_at)}</div></td>
+      <td data-l="Quyền, Fanpage" class="small">${k.scope === 'write' ? 'Đọc, tạo bài chờ duyệt' : 'Chỉ đọc'}${k.inbox ? ' <span class="badge warn">Trả lời khách</span>' : ''}<div class="muted">${k.page_ids ? k.page_ids.map((x) => esc(pname(x))).join(', ') : 'Mọi Fanpage'}</div></td>
+      <td data-l="Dùng lần cuối" class="small">${k.revoked_at ? `Đã ngắt ${fmtTime(k.revoked_at)}` : k.last_used_at ? fmtTime(k.last_used_at) : 'chưa dùng'}</td>
+      <td>${k.revoked_at ? '' : `<button class="btn ghost sm danger" data-corev="${k.id}">Ngắt kết nối</button>`}</td></tr>`;
+  const live = co.items.filter((k) => !k.revoked_at);
+  const dead = co.items.filter((k) => k.revoked_at).slice(0, 10);
+  v.innerHTML = `<section class="card" id="claude"><h2>Kết nối Claude bằng tài khoản Claude (OAuth)</h2>
+      <p class="small">Cho Claude (claude.ai, Claude Desktop, Cowork, Claude Code) dùng FarmBase Social như một connector: Quý khách đăng nhập và tự chọn quyền, không cần dán mã API. Claude chỉ đọc dữ liệu hoặc tạo bài <b>chờ duyệt</b>; không đăng, không duyệt, không xóa.</p>
+      <label class="check"><input type="checkbox" id="coon" ${co.enabled ? 'checked' : ''}> <span><b>Cho phép kết nối Claude</b> <span class="badge ${co.enabled ? 'ok' : 'off'}">${co.enabled ? 'Đang bật' : 'Đang tắt'}</span></span></label>
+      <label class="check"><input type="checkbox" id="coloop" ${co.loopback ? 'checked' : ''} ${co.enabled ? '' : 'disabled'}> <span>Cho phép thêm Claude Code trên máy tính (địa chỉ localhost). <span class="muted">Chỉ bật khi Quý khách dùng Claude Code.</span></span></label>
+      ${co.enabled ? `<div class="alert"><div class="small"><b>Địa chỉ connector</b> (dán vào Claude):</div><div class="row"><code id="courl">${esc(co.mcp_url)}</code><button class="btn ghost sm" id="cocopy">Sao chép</button></div></div>
+      <ol class="small"><li>Trên claude.ai hoặc Claude Desktop: Cài đặt › Connectors › Thêm connector tùy chỉnh, đặt tên "FarmBase Social", dán địa chỉ trên, bấm Thêm rồi Kết nối.</li>
+        <li>Claude mở trang FarmBase Social: đăng nhập bằng tài khoản Chủ hệ thống, chọn quyền, Fanpage, nhập lại mật khẩu, bấm Cho phép.</li>
+        <li>Claude Code: <code>claude mcp add --transport http farmbase-social ${esc(co.mcp_url)}</code>, rồi gõ <code>/mcp</code> để đăng nhập.</li></ol>
+      <p class="muted small">Tắt ô "Cho phép kết nối Claude" là mọi kết nối Claude ngừng ngay. Bật lại thì kết nối cũ chạy tiếp; muốn hủy hẳn, bấm Ngắt kết nối.</p>` : '<p class="muted small">Đang tắt: Claude không kết nối được, các kết nối cũ (nếu có) tạm ngừng.</p>'}
+      <h3>Kết nối đang có</h3>
+      ${live.length ? `<div class="tscroll"><table class="cards"><thead><tr><th>Kết nối</th><th>Quyền, Fanpage</th><th>Dùng lần cuối</th><th></th></tr></thead><tbody>${live.map(coRow).join('')}</tbody></table></div>` : '<div class="muted small">Chưa có kết nối Claude nào.</div>'}
+      ${dead.length ? `<details class="small"><summary>Kết nối đã ngắt gần đây (${dead.length})</summary><div class="tscroll"><table class="cards"><tbody>${dead.map(coRow).join('')}</tbody></table></div></details>` : ''}
+    </section>
+    <section class="card"><h2>Tạo mã API</h2>
       <p class="small">Mã API chỉ đọc dữ liệu, tải ảnh/clip vào Kho hoặc tạo bài ở trạng thái <b>nháp, chờ duyệt</b> (kể cả Reels, giờ hẹn). Mã không đăng bài, không duyệt bài và không xóa dữ liệu; mã chỉ đọc và trả lời tin nhắn khách khi Quý khách bật quyền tin nhắn. Mỗi mã chỉ hiện một lần; mất mã thì thu hồi và tạo mã mới.</p>
       <label for="akname">Tên mã (phần mềm hoặc đối tác dùng mã)</label><input id="akname" maxlength="80" placeholder="Ví dụ: n8n văn phòng, Claude Code của nhóm nội dung">
       <label for="akscope">Quyền</label><select id="akscope"><option value="api_read">Chỉ đọc: Fanpage, bài đăng, chủ đề, kho kiến thức</option><option value="api_write">Đọc, tải ảnh/clip vào Kho, tạo bài chờ duyệt (Reels, hẹn giờ), thêm tài liệu</option></select>
@@ -3488,6 +3508,19 @@ const ok = crypto.createHmac('sha256', process.env.FARMBASE_WEBHOOK_SECRET).upda
       <div class="small">Claude Code:</div><div class="pre small codeblk">claude mcp add --transport http farmbase-social ${esc(base)}/api/mcp --header "Authorization: Bearer fbk_…"</div>
       <div class="small">Claude Desktop (thêm vào claude_desktop_config.json):</div><div class="pre small codeblk">${esc(JSON.stringify({ mcpServers: { 'farmbase-social': { command: 'npx', args: ['-y', 'mcp-remote', `${base}/api/mcp`, '--header', 'Authorization: Bearer fbk_…'] } } }, null, 2))}</div>
       <p class="muted small">Mọi bài tạo qua API, MCP hiện ở Lịch đăng với trạng thái Chờ duyệt (hoặc Nháp nếu chọn); khi duyệt, Facebook tự đăng đúng giờ hẹn. Thao tác ghi được lưu trong Nhật ký.</p></section>`;
+  v.querySelector('#coon').onchange = async (e) => {
+    const on = e.target.checked;
+    if (!on && live.length && !(await confirmBox('Tắt kết nối Claude?', `${live.length} kết nối Claude sẽ ngừng ngay. Bật lại thì kết nối cũ chạy tiếp.`, 'Tắt', true))) { e.target.checked = true; return; }
+    try { await api('/api/claude-oauth', { method: 'PUT', body: { enabled: on } }); toast(on ? 'Đã bật kết nối Claude' : 'Đã tắt kết nối Claude'); viewApi(); } catch (err) { e.target.checked = !on; toast(err.message); }
+  };
+  v.querySelector('#coloop').onchange = async (e) => {
+    try { await api('/api/claude-oauth', { method: 'PUT', body: { loopback: e.target.checked } }); toast(e.target.checked ? 'Đã cho phép Claude Code' : 'Đã tắt kết nối Claude Code mới'); } catch (err) { e.target.checked = !e.target.checked; toast(err.message); }
+  };
+  v.querySelector('#cocopy')?.addEventListener('click', async () => { try { await navigator.clipboard.writeText(co.mcp_url); toast('Đã sao chép địa chỉ connector'); } catch { toast('Vui lòng chép tay'); } });
+  v.querySelectorAll('[data-corev]').forEach((b) => (b.onclick = async () => {
+    if (!(await confirmBox('Ngắt kết nối Claude này?', 'Claude sẽ không truy cập được nữa. Muốn dùng lại, Quý khách bấm Kết nối trong Claude và cho phép lại.', 'Ngắt kết nối', true))) return;
+    try { await api(`/api/claude-oauth/${b.dataset.corev}/revoke`, { method: 'POST' }); toast('Đã ngắt kết nối'); viewApi(); } catch (e) { toast(e.message); }
+  }));
   v.querySelector('#doccopy').onclick = async () => { try { await navigator.clipboard.writeText(`${base}/huong-dan-api.html`); toast('Đã sao chép link hướng dẫn'); } catch { toast('Vui lòng chép tay'); } };
   v.querySelector('#aknew').onclick = async () => {
     const page_ids = [...v.querySelectorAll('[data-akpage]:checked')].map((x) => x.value);
@@ -4128,16 +4161,79 @@ async function viewDesignRequests() {
   })));
 }
 
+// ---------- Cho phép Claude kết nối (OAuth, Chủ hệ thống) ----------
+async function oauthCall(path, body) {
+  const res = await fetch(path, { method: body ? 'POST' : 'GET', credentials: 'same-origin', headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+  const data = await res.json().catch(() => ({}));
+  return { ok: res.ok, data };
+}
+async function viewClaudeConsent(q) {
+  const params = Object.fromEntries(q);
+  const shell = (inner) => { $app.innerHTML = `<div class="auth"><div class="card consent"><div class="brand"><img src="/icons/icon.svg" alt="" width="36" height="36">FarmBase Social</div>${inner}</div></div>`; };
+  const fail = (msg, redirect) => {
+    shell(`<h2>Không kết nối được Claude</h2><div class="alert err">${esc(msg)}</div>
+      <div class="actions">${redirect ? '<button class="btn" id="cback">Quay lại Claude</button>' : ''}<a class="btn ghost" href="#/tong-quan">Về trang chính</a></div>`);
+    if (redirect) document.getElementById('cback').onclick = () => { location.href = redirect; };
+  };
+  if (me.role !== 'owner') return fail('Chỉ Chủ hệ thống được cho phép Claude kết nối. Vui lòng đăng nhập bằng tài khoản Chủ hệ thống.');
+  shell('<div class="muted">Đang kiểm tra yêu cầu…</div>');
+  const pv = await oauthCall(`/api/oauth/request?${q.toString()}`);
+  if (!pv.ok) return fail(pv.data.error || 'Yêu cầu không hợp lệ', pv.data.redirect);
+  const d = pv.data;
+  shell(`<h2 style="margin-top:4px">Cho phép Claude truy cập FarmBase Social?</h2>
+    <p class="small">Ứng dụng <b>${esc(d.client.name)}</b> <span class="muted">(tên do ứng dụng tự khai)</span> xin quyền thay Quý khách làm việc với FarmBase Social. Sau khi cho phép, trình duyệt quay về <b>${esc(d.redirect_host)}</b>.</p>
+    ${d.loopback ? '<div class="alert warn small"><b>Kết nối Claude Code trên máy tính (localhost).</b> Mọi chương trình trên máy đó đều có thể nhận quyền này. Chỉ cho phép trên máy của Quý khách.</div>' : ''}
+    <div class="alert warn small">Chỉ bấm <b>Cho phép</b> nếu chính Quý khách vừa bấm Kết nối trong Claude. Nếu ai đó gửi link này cho Quý khách, hãy bấm Từ chối.</div>
+    <form id="cf" novalidate>
+      <div class="small"><b>Quyền</b></div>
+      <label class="check"><input type="radio" name="scope" value="read" checked> <span>Chỉ đọc: Fanpage, bài, chủ đề, kho kiến thức, Kho ảnh/clip</span></label>
+      <label class="check"><input type="radio" name="scope" value="write"> <span>Đọc, tải ảnh/clip vào Kho, tạo bài <b>chờ duyệt</b>, thêm tài liệu</span></label>
+      <div class="small" style="margin-top:10px"><b>Fanpage</b> <span class="muted">(không chọn Trang nào = mọi Trang)</span></div>
+      <div class="akpages">${d.pages.map((p) => `<label class="check"><input type="checkbox" value="${esc(p.id)}" data-cpage> ${esc(p.name)}</label>`).join('') || '<div class="muted small">Chưa có Fanpage.</div>'}</div>
+      <label class="check"><input type="checkbox" id="cinbox"> <span>Đọc hộp thư và <b>trả lời khách thật</b> (Messenger, bình luận)</span></label>
+      <p class="muted small">Claude không đăng bài, không duyệt bài, không xóa dữ liệu. Quý khách ngắt kết nối bất cứ lúc nào ở trang Kết nối API, MCP.</p>
+      <label for="cpw">Nhập lại mật khẩu FarmBase Social để xác nhận</label><input id="cpw" type="password" autocomplete="current-password" required>
+      <div id="cmsg"></div>
+      <div class="actions"><button type="button" class="btn ghost" id="cno">Từ chối</button><button class="btn" id="cok">Cho phép</button></div>
+    </form>`);
+  const f = document.getElementById('cf');
+  const msg = (t, cls = 'err') => { document.getElementById('cmsg').innerHTML = t ? `<div class="alert ${cls}">${esc(t)}</div>` : ''; };
+  f.cpw.focus();
+  document.getElementById('cno').onclick = async () => {
+    const r = await oauthCall('/api/oauth/deny', { params });
+    if (r.data.redirect) location.href = r.data.redirect; else msg(r.data.error || 'Không gửi được, vui lòng thử lại');
+  };
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    if (!f.cpw.value) return msg('Vui lòng nhập mật khẩu');
+    const btn = document.getElementById('cok');
+    btn.disabled = true;
+    const r = await oauthCall('/api/oauth/approve', { params, password: f.cpw.value, scope: f.querySelector('[name=scope]:checked').value, page_ids: [...f.querySelectorAll('[data-cpage]:checked')].map((x) => x.value), inbox: f.querySelector('#cinbox').checked });
+    if (r.ok && r.data.redirect) { msg('Đã cho phép. Đang quay lại Claude…', 'ok'); location.href = r.data.redirect; return; }
+    if (r.data.redirect) return fail(r.data.error || 'Yêu cầu không hợp lệ', r.data.redirect);
+    btn.disabled = false; f.cpw.value = ''; msg(r.data.error || 'Có lỗi xảy ra, vui lòng thử lại');
+  };
+}
+
 async function render() {
   const seq = ++navSeq;
   const { path, q } = parseHash();
   if (!me) {
     try { me = (await api('/api/auth/me', { quiet: true })).user || null; } catch (e) { if (e.stale) return; me = null; }
   }
+  if (path === 'ket-noi-claude') { try { sessionStorage.setItem('fbs_after_login', location.hash); } catch {} }
   if (!me) { if (path !== 'dang-nhap') { location.hash = '#/dang-nhap'; return; } return viewLogin(); }
   if (me.must_change_password) { if (path !== 'doi-mat-khau') { location.hash = '#/doi-mat-khau'; return; } return viewForceChange(); }
+  // Sau khi đăng nhập: quay lại màn hình cấp quyền Claude đang dở (chỉ nhận đúng trang này).
+  let back = null;
+  try { back = sessionStorage.getItem('fbs_after_login'); } catch {}
+  if (back) {
+    try { sessionStorage.removeItem('fbs_after_login'); } catch {}
+    if (path !== 'ket-noi-claude' && /^#\/ket-noi-claude\?/.test(back)) { location.hash = back; return; }
+  }
   try {
     switch (path) {
+      case 'ket-noi-claude': return await viewClaudeConsent(q);
       case 'hop-thu': return await viewInbox(q);
       case 'fanpage': return await viewPages(q);
       case 'bai-dang': return await viewPosts(q);
