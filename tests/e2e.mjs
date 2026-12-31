@@ -1714,6 +1714,46 @@ step('lịch đăng: gửi duyệt, từ chối, duyệt đăng ảnh, chọn Tr
     r = await owner.req('/api/audit?summary=0');
     const acts2 = (r.data.entries || []).map((l) => l.action);
     assert.ok(['ai_route_settings', 'ai_job_done', 'ai_job_api', 'ai_job_cancelled'].every((x) => acts2.includes(x)), 'ghi nhật ký thiết lập AI');
+    // Bảo mật: mã API fbk_ (kể cả quyền ghi) không thấy, không gọi được việc AI; kết nối Claude giới hạn Fanpage chỉ thấy việc của Trang mình
+    r = await owner.req('/api/api-keys', { method: 'POST', body: { name: 'Mã ghi thử việc AI', scope: 'api_write' } });
+    const fk = r.data.key;
+    assert.ok(!(await names(fk)).includes('list_ai_jobs'), 'mã fbk_ không thấy công cụ việc AI');
+    x = await mcp(fk, 'tools/call', { name: 'get_ai_job', arguments: { id: 1 } });
+    assert.equal(x.data.result.isError, true); assert.match(x.data.result.content[0].text, /Chỉ kết nối Claude/);
+    assert.equal((await raw('/api/ai-settings', { headers: { authorization: `Bearer ${fk}` } })).status, 401, 'mã API không mở trang Thiết lập AI');
+    assert.equal((await raw('/api/ai-settings', { headers: { authorization: `Bearer ${tw.access_token}` } })).status, 401, 'mã Claude không mở trang Thiết lập AI');
+    assert.equal((await raw('/api/ai-settings')).status, 401, 'chưa đăng nhập');
+    // Cùng đề bài thì dùng lại kết quả cũ (không giao lại): chạy lại không sinh việc mới
+    sql(`DELETE FROM social_content WHERE page_id = '111' AND json_extract(ai_meta, '$.date') = '${tmr}'`);
+    r = await owner.req('/api/assistant/run', { method: 'POST', body: { page_id: '111', steps: ['drafts'] } });
+    assert.equal((await call('list_ai_jobs')).jobs.length, 0, 'đề bài giống hệt thì dùng lại kết quả Claude đã làm');
+    assert.equal((await drafts()).length, 2, r.data.log.join(' | '));
+    sql(`INSERT INTO social_ai_jobs (key, task, grp, page_id, system, prompt, status, created_at) VALUES ('viec-111', 'draft', 'daily', '111', 'Vai trò', '[VIEC:draft] Đề bài', 'moi', ${nowS()})`);
+    const j111 = (await call('list_ai_jobs')).jobs[0];
+    assert.equal(j111.page_id, '111');
+    const t222 = await connect({ scope: 'write', page_ids: ['222'] });
+    const c222 = async (name, args) => (await mcp(t222.access_token, 'tools/call', { name, arguments: args })).data.result;
+    assert.equal(JSON.parse((await c222('list_ai_jobs', {})).content[0].text).jobs.length, 0, 'không thấy việc của Trang khác');
+    assert.equal((await c222('get_ai_job', { id: j111.id })).isError, true, 'không nhận việc của Trang khác');
+    assert.equal((await c222('submit_ai_job', { id: j111.id, result: '{"posts":[]}' })).isError, true, 'không trả việc của Trang khác');
+    // Kiểm tra đầu vào: trống, quá dài, việc đã xong hoặc đã hủy
+    x = await mcp(tw.access_token, 'tools/call', { name: 'submit_ai_job', arguments: { id: j111.id, result: '   ' } });
+    assert.equal(x.data.result.isError, true);
+    x = await mcp(tw.access_token, 'tools/call', { name: 'submit_ai_job', arguments: { id: j111.id, result: 'x'.repeat(60001) } });
+    assert.equal(x.data.result.isError, true);
+    assert.equal((await mgr.req(`/api/ai-jobs/${j111.id}/cancel`, { method: 'POST' })).status, 403, 'Quản lý không hủy được');
+    assert.equal((await owner.req(`/api/ai-jobs/${j111.id}/cancel`, { method: 'POST', origin: false })).status, 403, 'hủy phải từ chính trang (CSRF)');
+    assert.equal((await owner.req(`/api/ai-jobs/${j111.id}/cancel`, { method: 'POST' })).status, 200);
+    assert.equal((await owner.req(`/api/ai-jobs/${j111.id}/cancel`, { method: 'POST' })).status, 404);
+    assert.equal((await owner.req('/api/ai-jobs/999999/api', { method: 'POST' })).status, 404);
+    x = await mcp(tw.access_token, 'tools/call', { name: 'get_ai_job', arguments: { id: j111.id } });
+    assert.equal(x.data.result.isError, true, 'việc đã hủy không nhận được');
+    // Tên Fanpage có mã HTML: trang Thiết lập AI trả dữ liệu thô, giao diện esc() khi hiện (kiểm ở bước chụp giao diện)
+    // Chặn dồn việc: tối đa 100 việc chờ Claude
+    sql(`INSERT INTO social_ai_jobs (key, task, grp, system, prompt, status, created_at) SELECT 'dồn-' || value, 'write', 'compose', 's', 'p', 'moi', 0 FROM json_each('[${Array.from({ length: 100 }, (_, i) => i).join(',')}]')`);
+    r = await owner.req('/api/ai/write', { method: 'POST', body: { ...wbody, brief: 'Bài khi hàng chờ đầy' } });
+    assert.equal(r.status, 429, JSON.stringify(r.data)); assert.equal(r.data.code, 'ai_jobs_full');
+    sql("DELETE FROM social_ai_jobs WHERE key LIKE 'dồn-%'");
     await owner.req('/api/ai-settings', { method: 'PUT', body: { groups: { daily: 'api', compose: 'api' } } });
     step('Thiết lập AI: giao việc cho Claude qua connector, Claude nhận và trả bằng MCP, chạy dự phòng bằng khóa API, hủy việc');
   }
