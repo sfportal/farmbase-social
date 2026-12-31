@@ -13,9 +13,9 @@ export const withAi = (ctx, fn) => aiCtx.run(ctx, fn);
 export const AI_GROUPS = [
   { key: 'daily', name: 'Trợ lý AI hằng ngày', note: 'Lập kế hoạch tuần, soạn bài 2 phương án, tự kiểm tra bài, bài chia sẻ tin báo (7h00).', tasks: ['plan', 'draft', 'check', 'share'], bg: true },
   { key: 'learn', name: 'Đọc tin báo hằng ngày', note: 'Tóm tắt tin mới vào kho kiến thức (7h00). Khóa API mặc định dùng Workers AI miễn phí.', tasks: ['digest'], bg: true },
-  { key: 'suggest', name: 'Đề xuất chủ đề và prompt', note: 'Thứ Hai, thứ Năm: đề xuất cân chỉnh chủ đề; thứ Hai: đề xuất prompt mới cho Thư viện.', tasks: ['suggest', 'prompts'], bg: true },
-  { key: 'compose', name: 'Soạn bài trên giao diện', note: 'Nút AI viết, viết lại, sửa theo góp ý, tạo prompt hình hoặc video. Qua connector thì không có kết quả ngay: Claude làm xong, Quý khách bấm lại nút để nhận.', tasks: ['write', 'revise', 'media'], bg: false },
-  { key: 'competitor', name: 'Phân tích đối thủ', note: 'Phân tích mục dán vào và báo cáo đối thủ khi bấm nút. Qua connector: Claude làm xong thì bấm lại.', tasks: ['cmp_item', 'cmp_report'], bg: false },
+  { key: 'suggest', name: 'Đề xuất cân chỉnh chủ đề', note: 'Sáng thứ Hai, thứ Năm: đề xuất cân chỉnh chủ đề theo tương tác (Quý khách bấm Chấp nhận mới áp dụng).', tasks: ['suggest'], bg: true },
+  { key: 'compose', name: 'Soạn bài trên giao diện', note: 'Nút AI viết, viết lại, sửa theo góp ý, tạo prompt hình hoặc video. Qua connector: màn hình hiện khung "Đang chờ Claude", Claude làm xong thì kết quả tự hiện (chủ hệ thống có nút chạy ngay bằng khóa API).', tasks: ['write', 'revise', 'media'], bg: false },
+  { key: 'competitor', name: 'Phân tích đối thủ', note: 'Phân tích mục dán vào và báo cáo đối thủ khi bấm nút. Qua connector: chờ Claude như Soạn bài trên giao diện.', tasks: ['cmp_item', 'cmp_report'], bg: false },
 ];
 // Luôn dùng khóa API (cần kết quả ngay khi lưu, hoặc cần đọc hình): tóm tắt tài liệu, ý tưởng video, ảnh thành prompt.
 export const API_ONLY = ['Tóm tắt tài liệu khi thêm vào kho kiến thức', 'Ý tưởng từ video YouTube tham khảo', 'Ảnh, video thành prompt (cần mô hình đọc hình)'];
@@ -50,10 +50,13 @@ export async function anyConnector(env) {
 
 export const MAX_OPEN = 100;
 export const isQueued = (e) => e?.code === 'ai_queued';
-function queued(bg) {
-  return new HttpError(409, bg
+function queued(bg, id) {
+  const e = new HttpError(409, bg
     ? 'Đã giao việc này cho Claude qua connector; Claude làm xong, hệ thống tự chạy tiếp.'
     : 'Đã giao việc này cho Claude qua connector. Khi Claude làm xong (xem Thiết lập AI), Quý khách bấm lại nút này để nhận kết quả.', 'ai_queued');
+  // Giao diện dùng job_id để tự chờ Claude làm xong rồi gửi lại yêu cầu (không phải bấm lại).
+  if (id) e.extra = { job_id: id };
+  return e;
 }
 
 // Lấy câu trả lời Claude đã làm cho đúng đề bài này, chưa có thì ghi việc mới và dừng bước (lỗi ai_queued).
@@ -76,8 +79,10 @@ export async function viaConnector(env, { task, system, prompt, maxTokens }) {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'moi', ?)
       ON CONFLICT(key) DO UPDATE SET status = 'moi', result = NULL, done_by = NULL, claimed_at = NULL, done_at = NULL, replay = excluded.replay, created_at = excluded.created_at`)
       .bind(key, task, grp, ctx.page_id || null, system, prompt, maxTokens, bg ? JSON.stringify(ctx.replay) : null, t).run();
+    const fresh = await env.DB.prepare('SELECT id FROM social_ai_jobs WHERE key = ?').bind(key).first();
+    throw queued(bg, fresh?.id);
   }
-  throw queued(bg);
+  throw queued(bg, row?.id);
 }
 
 // Việc theo lịch của một Trang đã dùng kết quả Claude trong ngày (tránh đề xuất lặp khi chạy lại nhiều lần).

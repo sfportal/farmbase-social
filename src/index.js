@@ -156,6 +156,7 @@ const ROUTES = [
   ['POST', '/api/claude-oauth/:id/revoke', oauth.revokeConnection],
   ['GET', '/api/ai-settings', aiSettings.getAiSettings],
   ['PUT', '/api/ai-settings', aiSettings.saveAiSettings],
+  ['GET', '/api/ai-jobs/:id/status', aiSettings.jobStatus],
   ['POST', '/api/ai-jobs/:id/api', aiSettings.jobRunApi],
   ['POST', '/api/ai-jobs/:id/cancel', aiSettings.jobCancel],
   ['GET', '/api/huong-dan/lien-he', openapi.docsContact, { public: true }],
@@ -195,9 +196,6 @@ const ROUTES = [
   ['POST', '/api/design/:id/cancel', cowork.designCancel],
   ['PUT', '/api/assistant/settings', assistant.saveAssistantSettings],
   ['PUT', '/api/assistant/models', assistant.saveModels],
-  ['POST', '/api/assistant/prompts/suggest', assistant.suggestPromptsNow],
-  ['POST', '/api/assistant/prompts/:sid/accept', assistant.acceptPrompt],
-  ['POST', '/api/assistant/prompts/:sid/dismiss', assistant.dismissPrompt],
   ['POST', '/api/assistant/run', assistant.runNow],
   ['POST', '/api/assistant/plan-feedback', assistant.planFeedback],
   ['POST', '/api/assistant/revise/:id', assistant.reviseDraft],
@@ -320,7 +318,7 @@ export default {
       res = await handleApi(request, env);
     } catch (e) {
       if (e instanceof HttpError) {
-        res = json({ error: e.message, code: e.code }, e.status);
+        res = json({ error: e.message, code: e.code, ...(e.extra || {}) }, e.status);
       } else {
         console.error(e);
         res = json({ error: 'Lỗi hệ thống, vui lòng thử lại', code: 'internal' }, 500);

@@ -33,6 +33,8 @@ async function api(path, { method = 'GET', body, quiet = false } = {}) {
   const data = await res.json().catch(() => ({}));
   if (method === 'GET' && seq !== navSeq) throw new StaleView();
   if (!res.ok) {
+    // Việc AI giao cho Claude qua connector: chờ Claude làm xong (hoặc chạy ngay bằng khóa API) rồi tự gửi lại yêu cầu.
+    if (!quiet && data.code === 'ai_queued' && data.job_id && method !== 'GET' && (await waitAiJob(data.job_id))) return api(path, { method, body, quiet });
     if (!quiet && data.code === 'unauthenticated') { me = null; go('dang-nhap'); }
     if (!quiet && data.code === 'must_change_password') { go('doi-mat-khau'); }
     const err = new Error(data.error || 'Có lỗi xảy ra, vui lòng thử lại');
@@ -40,6 +42,37 @@ async function api(path, { method = 'GET', body, quiet = false } = {}) {
     throw err;
   }
   return data;
+}
+
+// Khung chờ Claude (connector): hỏi tình trạng mỗi 5 giây, tối đa 20 phút. true = đã có kết quả, gửi lại yêu cầu để nhận.
+function waitAiJob(id) {
+  return new Promise((resolve) => {
+    const box = document.createElement('div');
+    box.className = 'aiwait'; box.setAttribute('role', 'status');
+    box.innerHTML = `<div><b>Đang chờ Claude làm…</b><div class="small">Quý khách mở Claude (claude.ai, Claude Desktop hoặc Cowork) và nhắn: <code>Làm các việc AI FarmBase đang chờ</code>. Claude làm xong, kết quả tự hiện, không cần bấm lại.</div></div>
+      <div class="row"><button class="btn sm" data-w="api" hidden>Chạy ngay bằng khóa API</button><button class="btn ghost sm" data-w="stop">Thôi chờ</button></div>`;
+    document.body.appendChild(box);
+    let done = false; let timer = null;
+    const end = (ok) => { if (done) return; done = true; clearTimeout(timer); box.remove(); resolve(ok); };
+    const t0 = Date.now();
+    const tick = async () => {
+      if (done) return;
+      try {
+        const r = await fetch(`/api/ai-jobs/${id}/status`, { credentials: 'same-origin' }).then((x) => x.json());
+        if (r.can_api) box.querySelector('[data-w="api"]').hidden = false;
+        if (r.status === 'xong') return end(true);
+        if (r.status === 'huy' || r.status === 'het' || r.code === 'not_found') { toast('Việc giao Claude đã bị hủy hoặc quá hạn'); return end(false); }
+      } catch { /* mạng yếu: thử lại lượt sau */ }
+      if (Date.now() - t0 > 20 * 60e3) { toast('Đã chờ 20 phút, Claude chưa làm xong. Claude làm xong thì Quý khách bấm lại nút để nhận kết quả.'); return end(false); }
+      timer = setTimeout(tick, 5000);
+    };
+    box.querySelector('[data-w="stop"]').onclick = () => end(false);
+    box.querySelector('[data-w="api"]').onclick = async (e) => {
+      e.target.disabled = true; e.target.textContent = 'Đang chạy…';
+      try { await api(`/api/ai-jobs/${id}/api`, { method: 'POST' }); end(true); } catch (err) { toast(err.message); e.target.disabled = false; e.target.textContent = 'Chạy ngay bằng khóa API'; }
+    };
+    tick();
+  });
 }
 
 function go(route) {
@@ -3310,16 +3343,11 @@ function engagementHtml(a) {
     ${a.can_run ? '<div class="row"><button class="btn ghost sm" id="engsug">Phân tích và đề xuất cân chỉnh chủ đề</button></div>' : ''}</section>`;
 }
 function promptsHtml(a) {
-  const sug = a.prompt_suggestions || [];
   const extra = a.prompt_extra || [];
+  if (!extra.length) return '';
   const kind = (k) => (k === 'video' ? 'Video' : 'Ảnh');
   return `<h2 class="sec">Prompt cho hình ảnh, video</h2>
-    <div class="card"><div class="row between"><div class="muted small">Mỗi sáng thứ Hai, trợ lý đề xuất vài mẫu prompt mới (hiệu ứng, kiểu thiết kế) chưa có trong Thư viện. Quý khách duyệt thì mẫu vào mục Prompt bổ sung và trợ lý dùng cho các bài sau.</div>
-      ${a.can_settings ? '<button class="btn ghost sm" id="psug">Đề xuất prompt mới</button>' : ''}</div>
-    ${sug.map((x) => `<div class="tf psug"><div class="row between"><b>${esc(x.name)}</b><span class="badge off">${kind(x.kind)}</span></div>
-      ${x.why ? `<div class="small">${esc(x.why)}</div>` : ''}${x.keywords ? `<div class="muted small">Từ khóa: ${esc(x.keywords)}</div>` : ''}
-      <div class="pre small mprompt">${esc(x.text)}</div>
-      <div class="row">${a.can_settings ? `<button class="btn sm" data-pacc="${esc(x.sid)}">Thêm vào Thư viện</button><button class="btn ghost sm" data-pdis="${esc(x.sid)}">Bỏ qua</button>` : ''}<button class="btn ghost sm" data-cpx="${esc(x.sid)}">Sao chép</button></div></div>`).join('') || '<div class="muted small" style="margin-top:8px">Chưa có prompt đề xuất nào đang chờ.</div>'}
+    <div class="card">
     ${extra.length ? `<details style="margin-top:12px"><summary>Prompt bổ sung đã duyệt (${extra.length})</summary>${extra.map((x) => `<div class="tf"><div class="row between"><b>${esc(x.id)} · ${esc(x.name)}</b><button class="btn ghost sm" data-cpx="${esc(x.id)}">Sao chép</button></div><div class="pre small mprompt">${esc(x.text)}</div></div>`).join('')}</details>` : ''}</div>`;
 }
 // Khối Cowork thiết kế trong thẻ bài trợ lý: trạng thái, hình đã giao, chọn hình gắn vào bài, yêu cầu sửa hoặc thêm phương án.
@@ -3437,7 +3465,7 @@ async function viewAiSettings() {
       <p class="muted small">Luôn dùng khóa API: ${d.api_only.map(esc).join('; ')}.</p>
       <div class="actions"><button class="btn" id="aisave">Lưu thiết lập</button></div></section>
     <section class="card"><h2>Việc giao cho Claude ${d.open ? `<span class="badge warn">${d.open} đang chờ</span>` : ''}</h2>
-      <p class="small">Trong Claude, nhắn: <code>Làm các việc AI FarmBase đang chờ</code>. Claude dùng công cụ list_ai_jobs, get_ai_job, submit_ai_job; việc theo lịch xong thì hệ thống tự chạy tiếp (bài soạn vào trang Trợ lý AI ở trạng thái chờ duyệt). Việc bấm trên giao diện: Claude làm xong, Quý khách bấm lại nút cũ để nhận kết quả.</p>
+      <p class="small">Trong Claude, nhắn: <code>Làm các việc AI FarmBase đang chờ</code>. Claude dùng công cụ list_ai_jobs, get_ai_job, submit_ai_job; việc theo lịch xong thì hệ thống tự chạy tiếp (bài soạn vào trang Trợ lý AI ở trạng thái chờ duyệt). Việc bấm trên giao diện: màn hình hiện khung "Đang chờ Claude", Claude làm xong thì kết quả tự hiện. Lượt Cowork buổi sáng (7h24, thử lại mỗi giờ đến 11h24) làm các việc AI đang chờ trước, rồi mới thiết kế hình.</p>
       ${d.jobs.length ? `<div class="tscroll"><table class="cards"><thead><tr><th>Việc</th><th>Giao lúc</th><th>Tình trạng</th><th></th></tr></thead><tbody>${d.jobs.map(jobRow).join('')}</tbody></table></div>` : '<div class="muted small">Chưa có việc nào giao cho Claude.</div>'}
     </section>`;
   document.getElementById('aisave').onclick = async (e) => {
@@ -3728,7 +3756,8 @@ async function viewAssistant() {
   const draftsHtml = (freshGroups.length ? freshGroups.map(groupHtml).join('') : '<div class="card muted">Không có bài trợ lý mới đang chờ duyệt. Bài đã duyệt, đã đăng, từ chối xem ở "Danh sách bài AI đã soạn" bên dưới.</div>')
     + (oldCount ? `<details class="card" id="aoldbox"><summary><b>Bài AI cũ chưa duyệt (${oldCount})</b> <span class="muted small">đã qua ngày đăng gợi ý; bấm để xem, sửa giờ hoặc từ chối</span></summary>${oldGroups.map(groupHtml).join('')}</details>` : '');
   const keysHtml = a.can_settings ? await coworkKeysHtml() : '';
-  v.innerHTML = `${topicsHint}
+  const coHint = a.ai_route?.daily === 'connector' ? `<div class="alert small">Trợ lý hằng ngày đang chạy bằng <b>Claude qua connector</b>: 7h00 hệ thống giao việc, bài soạn hiện ở đây sau khi Claude làm xong (lượt Cowork buổi sáng hoặc Quý khách nhắn Claude "Làm các việc AI FarmBase đang chờ")${a.ai_route.fallback ? '; 7h45 việc chưa xong tự chạy bằng khóa API' : ''}.${a.ai_route.open ? ` Đang có <b>${a.ai_route.open}</b> việc chờ Claude.` : ''} ${me.role === 'owner' ? '<a href="#/thiet-lap-ai">Thiết lập AI</a>' : ''}</div>` : '';
+  v.innerHTML = `${topicsHint}${coHint}
     <div class="grid ascfg"><div class="card"><h2>Chạy tự động</h2>
       <label class="check"><input type="checkbox" id="aon" ${cfg.on ? 'checked' : ''} ${a.can_settings ? '' : 'disabled'}> Mỗi sáng 7h00 soạn bài cho ngày mai (chờ Quý khách duyệt, không tự đăng)</label>
       <div class="atimes"><div class="row between"><span class="lbl">Giờ đăng gợi ý <span class="muted small" id="atcount">· ${cfg.times.length} bài mỗi ngày</span></span>${a.can_settings ? '<button type="button" class="btn ghost sm" id="atadd">+ Thêm giờ</button>' : ''}</div>
@@ -3767,14 +3796,7 @@ async function viewAssistant() {
   v.querySelector('#ahistbox')?.addEventListener('toggle', (e) => { if (e.target.open && !e.target.dataset.loaded) { e.target.dataset.loaded = '1'; loadAssistantHistory(v, a.page.id); } });
   const copy = async (txt) => { try { await navigator.clipboard.writeText(txt); toast('Đã sao chép prompt'); } catch { toast('Không sao chép được, vui lòng chép tay'); } };
   v.querySelectorAll('[data-cp]').forEach((b) => (b.onclick = () => copy(a.drafts.find((x) => String(x.id) === b.dataset.cp)?.ai_meta.media_prompt || '')));
-  v.querySelectorAll('[data-cpx]').forEach((b) => (b.onclick = () => copy([...(a.prompt_extra || []), ...(a.prompt_suggestions || [])].find((x) => (x.id || x.sid) === b.dataset.cpx)?.text || '')));
-  v.querySelectorAll('[data-pacc],[data-pdis]').forEach((b) => (b.onclick = async () => {
-    try { const r = await api(`/api/assistant/prompts/${b.dataset.pacc || b.dataset.pdis}/${b.dataset.pacc ? 'accept' : 'dismiss'}`, { method: 'POST' }); toast(b.dataset.pacc ? `Đã thêm vào Prompt bổ sung (${r.id})` : 'Đã bỏ qua'); viewAssistant(); } catch (e) { toast(e.message); }
-  }));
-  v.querySelector('#psug')?.addEventListener('click', async (e) => {
-    e.target.disabled = true; e.target.textContent = 'Đang đề xuất…';
-    try { const r = await api('/api/assistant/prompts/suggest', { method: 'POST' }); toast(r.log?.slice(-1)[0] || 'Xong'); viewAssistant(); } catch (err) { toast(err.message); e.target.disabled = false; e.target.textContent = 'Đề xuất prompt mới'; }
-  });
+  v.querySelectorAll('[data-cpx]').forEach((b) => (b.onclick = () => copy((a.prompt_extra || []).find((x) => x.id === b.dataset.cpx)?.text || '')));
   v.querySelector('#msave2')?.addEventListener('click', async () => {
     try { await api('/api/assistant/models', { method: 'PUT', body: { write: v.querySelector('#mw').value, fast: v.querySelector('#mf').value, cheap: v.querySelector('#mc').value } }); toast('Đã đổi model Claude'); viewAssistant(); } catch (e) { toast(e.message); }
   });

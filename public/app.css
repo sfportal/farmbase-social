@@ -713,3 +713,7 @@ table.rep td.vname { white-space: normal; }
 .aigrp .aipick { flex: none; gap: 14px; }
 .aigrp .aipick .check { min-height: 44px; align-items: center; }
 @media (max-width: 640px) { .aigrp { flex-direction: column; align-items: stretch; } }
+/* Khung chờ Claude (connector) */
+.aiwait { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 1000; width: min(560px, calc(100vw - 24px)); background: var(--surface); color: var(--fg); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 24px rgba(0,0,0,.18); padding: 12px 14px; display: grid; gap: 8px; font-size: 15px; }
+.aiwait .btn { min-height: 44px; }
+@media (max-width: 900px) { .aiwait { bottom: calc(var(--nav-h, 60px) + 12px + env(safe-area-inset-bottom)); } }

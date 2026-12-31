@@ -1079,8 +1079,6 @@ step('lịch đăng: gửi duyệt, từ chối, duyệt đăng ảnh, chọn Tr
   assert.equal(r.status, 403, 'quản lý không sửa thiết lập AI');
   r = await mgr.req('/api/assistant/models', { method: 'PUT', body: { write: 'claude-sonnet-5-5', fast: 'claude-haiku-5-5' } });
   assert.equal(r.status, 403, 'quản lý không đổi model');
-  r = await mgr.req('/api/assistant/prompts/suggest', { method: 'POST' });
-  assert.equal(r.status, 403, 'quản lý không thêm prompt');
   r = await mgr.req('/api/assistant?page_id=111');
   assert.equal(r.status, 200);
   assert.equal(r.data.can_settings, false); assert.equal(r.data.can_run, true);
@@ -1697,12 +1695,20 @@ step('lịch đăng: gửi duyệt, từ chối, duyệt đăng ảnh, chọn Tr
     a = await owner.req('/api/ai-settings');
     const wj = a.data.jobs.find((j) => j.task === 'write' && j.status === 'moi');
     assert.ok(wj && !wj.auto && a.data.open === 1);
+    assert.equal(r.data.job_id, wj.id, 'lỗi chờ Claude kèm mã việc để giao diện tự chờ');
+    let st = await owner.req(`/api/ai-jobs/${wj.id}/status`);
+    assert.equal(st.data.status, 'moi'); assert.equal(st.data.can_api, true);
+    st = await mgr.req(`/api/ai-jobs/${wj.id}/status`);
+    assert.equal(st.status, 200); assert.equal(st.data.can_api, false, 'chỉ Chủ hệ thống chạy ngay bằng khóa API');
+    assert.ok(!('prompt' in st.data) && !('result' in st.data), 'tình trạng không lộ đề bài, kết quả');
+    assert.equal((await owner.req('/api/assistant?page_id=111')).data.ai_route.daily, 'connector', 'trang Trợ lý AI báo đang giao Claude');
     assert.equal((await mgr.req(`/api/ai-jobs/${wj.id}/api`, { method: 'POST' })).status, 403);
     r = await owner.req(`/api/ai-jobs/${wj.id}/api`, { method: 'POST' });
     assert.equal(r.status, 200, JSON.stringify(r.data));
     assert.equal((await owner.req(`/api/ai-jobs/${wj.id}/api`, { method: 'POST' })).status, 404, 'không chạy lại việc đã xong');
     r = await owner.req('/api/ai/write', { method: 'POST', body: wbody });
     assert.equal(r.status, 200, JSON.stringify(r.data));
+    assert.equal((await owner.req(`/api/ai-jobs/${wj.id}/status`)).data.status, 'xong');
     // Hủy việc đang chờ
     r = await owner.req('/api/ai/write', { method: 'POST', body: { ...wbody, brief: 'Bài khác để hủy' } });
     const cj = (await owner.req('/api/ai-settings')).data.jobs.find((j) => j.status === 'moi');
@@ -2092,19 +2098,11 @@ step('lịch đăng: gửi duyệt, từ chối, duyệt đăng ảnh, chọn Tr
   assert.ok(r.data.brief.includes('TRỌNG TÂM'), 'hồ sơ Fanpage theo bộ mẫu mới');
   r = await owner.req('/api/media?page_id=111');
   assert.equal(r.data.items.find((x) => x.id === m1.id).topic_id, null, 'file vẫn còn, bỏ gắn chủ đề cũ');
-  // Đề xuất prompt mới cho Thư viện: duyệt thì thành Prompt bổ sung bs-NN (bs-01 đã lưu từ Ảnh thành prompt)
-  r = await viewer.req('/api/assistant/prompts/suggest', { method: 'POST' });
-  assert.equal(r.status, 403);
-  r = await owner.req('/api/assistant/prompts/suggest', { method: 'POST' });
-  assert.equal(r.status, 200, JSON.stringify(r.data));
+  // Đã bỏ tính năng đề xuất prompt mới (31/12/2026): không còn nút, không còn đường dẫn; Prompt bổ sung đã duyệt vẫn giữ
+  assert.equal((await owner.req('/api/assistant/prompts/suggest', { method: 'POST' })).status, 404);
   r = await owner.req('/api/assistant?page_id=111');
-  assert.equal(r.data.prompt_suggestions.length, 1);
-  const ps = r.data.prompt_suggestions[0];
-  r = await owner.req(`/api/assistant/prompts/${ps.sid}/accept`, { method: 'POST' });
-  assert.equal(r.data.id, 'bs-02');
-  r = await owner.req('/api/assistant?page_id=111');
-  assert.equal(r.data.prompt_suggestions.length, 0);
-  assert.deepEqual(r.data.prompt_extra.map((x) => x.id), ['bs-01', 'bs-02']);
+  assert.equal(r.data.prompt_suggestions, undefined);
+  assert.deepEqual(r.data.prompt_extra.map((x) => x.id), ['bs-01']);
   step('kho ảnh, video theo Fanpage, chọn model Claude, tương tác 7/15/30 ngày, cân chỉnh tỷ trọng, thay bộ mẫu');
 }
 
