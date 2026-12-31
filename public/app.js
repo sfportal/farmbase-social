@@ -2831,7 +2831,7 @@ const ACTIONS = {
   cowork_key_created: 'Tạo mã kết nối Cowork', cowork_key_revoked: 'Thu hồi mã kết nối Cowork', cowork_claimed: 'Cowork nhận việc thiết kế', cowork_uploaded: 'Cowork tải hình thiết kế', cowork_delivered: 'Cowork giao hình thiết kế', cowork_released: 'Cowork trả việc thiết kế',
   design_requested: 'Gửi bài cho Cowork thiết kế', design_revise: 'Yêu cầu Cowork sửa hình', design_more: 'Yêu cầu Cowork thêm phương án', design_used: 'Gắn hình Cowork vào bài', design_cancelled: 'Hủy việc thiết kế', plan_regenerated: 'Lập lại kế hoạch tuần', ai_revised: 'AI viết lại theo góp ý',
   design_req_sent: 'Gửi yêu cầu thiết kế cho Cowork', design_req_revise: 'Yêu cầu Cowork sửa thiết kế', design_req_cancelled: 'Hủy yêu cầu thiết kế', cowork_req_claimed: 'Cowork nhận yêu cầu thiết kế', cowork_req_uploaded: 'Cowork tải kết quả yêu cầu', cowork_req_delivered: 'Cowork giao yêu cầu thiết kế', cowork_req_released: 'Cowork trả yêu cầu thiết kế',
-  claude_connected: 'Cho phép Claude kết nối', claude_disconnected: 'Ngắt kết nối Claude', claude_oauth_settings: 'Bật, tắt kết nối Claude', ai_route_settings: 'Đổi thiết lập AI (khóa API hay Claude)', ai_job_api: 'Chạy việc AI bằng khóa API', ai_job_cancelled: 'Hủy việc AI giao Claude', ai_job_done: 'Claude trả kết quả việc AI',
+  claude_connected: 'Cho phép Claude kết nối', claude_disconnected: 'Ngắt kết nối Claude', claude_oauth_settings: 'Bật, tắt kết nối Claude', ai_route_settings: 'Đổi thiết lập AI (khóa API hay Claude)', ai_job_api: 'Chạy việc AI bằng khóa API', ai_job_cancelled: 'Hủy việc AI giao Claude', ai_wake_settings: 'Đổi thiết lập Tự gọi Claude', ai_wake_test: 'Gọi thử Claude', ai_job_done: 'Claude trả kết quả việc AI',
   pages_connected: 'Kết nối Fanpage', pages_connect_failed: 'Kết nối Fanpage lỗi', page_disconnected: 'Ngắt Fanpage',
 };
 
@@ -3437,6 +3437,21 @@ function bindCoworkKeys(v, reload) {
 
 // ---------- Kết nối API, MCP cho hệ thống bên ngoài (Chủ hệ thống) ----------
 // Thiết lập AI (chỉ Chủ hệ thống): từng nhóm việc chạy bằng khóa API trên máy chủ hay giao cho Claude của Quý khách qua connector.
+// Khối "Tự gọi Claude": FarmBase gọi tác vụ định kỳ (routine) Claude Code khi có việc mới. Mã gọi chỉ nhập, không bao giờ hiện lại.
+function wakeHtml(w) {
+  const st = w.last_at ? (w.last_ok ? `<span class="badge ok">Gọi được</span> lần cuối ${fmtTime(w.last_at)}${w.last_session ? ` · <a href="${esc(w.last_session)}" target="_blank" rel="noopener">xem phiên Claude</a>` : ''}` : `<span class="badge warn">Lỗi</span> ${fmtTime(w.last_at)}: ${esc(w.last_error || '')}`) : '<span class="muted">Chưa gọi lần nào</span>';
+  return `<section class="card" id="wake"><h2>Tự gọi Claude khi có việc <span class="badge ${w.enabled ? 'ok' : 'off'}">${w.enabled ? 'Đang bật' : 'Đang tắt'}</span></h2>
+      <p class="small">Bật thì mỗi khi có việc giao cho Claude, FarmBase tự mở một phiên Claude Code (tác vụ định kỳ "Làm việc AI FarmBase" trong tài khoản Claude của Quý khách) để làm ngay, không cần Quý khách nhắn Claude. Tối đa 1 lần gọi mỗi 3 phút; tính vào gói Claude đang dùng. Dự phòng 7h45 vẫn giữ.</p>
+      <ol class="small"><li>Mở <a href="https://claude.ai/code/routines" target="_blank" rel="noopener">claude.ai/code/routines</a>, chọn tác vụ <b>Làm việc AI FarmBase</b>, bấm sửa.</li>
+        <li>Mục Select a trigger: bấm <b>Add another trigger › API</b>, bấm <b>Generate token</b>.</li>
+        <li>Sao chép địa chỉ (có mã trig_…) và mã gọi (sk-ant-oat01-…, chỉ hiện 1 lần), dán vào 2 ô dưới đây. Không gửi mã này qua chat hay email.</li></ol>
+      <div class="grid2"><label>Địa chỉ hoặc mã tác vụ<input id="wkroutine" value="${esc(w.routine_id)}" placeholder="https://api.anthropic.com/v1/claude_code/routines/trig_…/fire" autocomplete="off"></label>
+        <label>Mã gọi ${w.has_token ? `<span class="muted small">(đã lưu, đuôi …${esc(w.hint)}; để trống để giữ)</span>` : ''}<input id="wktoken" type="password" placeholder="sk-ant-oat01-…" autocomplete="off"></label></div>
+      <label class="check"><input type="checkbox" id="wkon" ${w.enabled ? 'checked' : ''}> <span><b>Tự gọi Claude</b> khi có việc mới</span></label>
+      <p class="small">Tình trạng: ${st}${w.today ? ` · hôm nay đã gọi ${w.today} lần` : ''}</p>
+      <div class="actions"><button class="btn" id="wksave">Lưu</button>${w.routine_id && w.has_token ? '<button class="btn ghost" id="wktest">Gọi thử</button><button class="btn ghost danger" id="wkclear">Xóa mã gọi</button>' : ''}</div></section>`;
+}
+
 async function viewAiSettings() {
   layout('thiet-lap-ai', 'Thiết lập AI', 'Chọn việc AI chạy bằng khóa API trên máy chủ hay giao cho Claude của Quý khách qua connector', '<div class="muted">Đang tải…</div>');
   const d = await api('/api/ai-settings');
@@ -3447,7 +3462,8 @@ async function viewAiSettings() {
   const groupRow = (g) => `<div class="aigrp"><div><b>${esc(g.name)}</b> ${g.bg ? '<span class="badge">Theo lịch</span>' : '<span class="badge off">Bấm trên giao diện</span>'}<div class="muted small">${esc(g.note)}</div></div>
       <div class="row aipick" role="radiogroup" aria-label="${esc(g.name)}">
         <label class="check"><input type="radio" name="ai_${esc(g.key)}" value="api" ${g.route === 'api' ? 'checked' : ''}> Khóa API</label>
-        <label class="check"><input type="radio" name="ai_${esc(g.key)}" value="connector" ${g.route === 'connector' ? 'checked' : ''}> Claude qua connector</label></div></div>`;
+        <label class="check"><input type="radio" name="ai_${esc(g.key)}" value="connector" ${g.route === 'connector' ? 'checked' : ''}> Claude qua connector</label>
+        <label class="check"><input type="radio" name="ai_${esc(g.key)}" value="free" ${g.route === 'free' ? 'checked' : ''} ${d.free ? '' : 'disabled'}> Miễn phí (Workers AI)</label></div></div>`;
   const jobRow = (j) => {
     const [cls, label] = ST[j.status] || ['', j.status];
     const open = j.status === 'moi' || j.status === 'nhan';
@@ -3457,21 +3473,41 @@ async function viewAiSettings() {
       <td>${open ? `<div class="row">${d.provider ? `<button class="btn ghost sm" data-jobapi="${j.id}">Chạy bằng khóa API</button>` : ''}<button class="btn ghost sm danger" data-jobcancel="${j.id}">Hủy</button></div>` : ''}</td></tr>`;
   };
   v.innerHTML = `<section class="card"><h2>Cách chạy từng nhóm việc AI</h2>
-      <p class="small"><b>Khóa API</b>: máy chủ tự gọi AI bằng khóa đã cài (${d.provider ? `đang dùng <b>${esc(d.provider)}</b>${d.models ? `: viết bài ${esc(d.models.write)}, việc nhanh ${esc(d.models.fast)}, đọc tin ${esc(d.models.cheap)}` : ''}` : '<b>chưa cài khóa API</b>'}), có kết quả ngay, tính phí theo lượt.
-        <b>Claude qua connector</b>: hệ thống ghi việc vào hàng chờ, Claude của Quý khách (claude.ai, Claude Desktop, Cowork) nhận và làm bằng gói Claude đang dùng, không tốn phí khóa API; cần Quý khách mở Claude và nhờ "làm các việc AI FarmBase đang chờ" (hoặc đặt tác vụ định kỳ trong Cowork).</p>
+      <p class="small"><b>Khóa API</b>: máy chủ tự gọi AI bằng khóa đã cài (${d.provider ? `đang dùng <b>${esc(d.provider)}</b>${d.models ? `: viết bài ${esc(d.models.write)}, việc nhanh ${esc(d.models.fast)}, đọc tin ${esc(d.models.cheap)}` : ''}` : '<b>chưa cài khóa API</b>'}), có kết quả ngay, tính phí theo lượt.<br>
+        <b>Miễn phí (Workers AI)</b>: máy chủ dùng AI miễn phí của Cloudflare (Llama 3.3 70B), trả lời ngay, không tốn phí; viết tiếng Việt kém Claude, hợp việc ngắn như chia sẻ bài, viết lại từ bài có sẵn; hệ thống vẫn ép bài theo Quy định đăng bài (biểu tượng, hashtag, liên hệ), người duyệt nên đọc lại trước khi duyệt.<br>
+                <b>Claude qua connector</b>: hệ thống ghi việc vào hàng chờ, Claude của Quý khách (claude.ai, Claude Desktop, Cowork) nhận và làm bằng gói Claude đang dùng, không tốn phí khóa API; cần Quý khách mở Claude và nhờ "làm các việc AI FarmBase đang chờ" (hoặc đặt tác vụ định kỳ trong Cowork).</p>
       <div class="alert ${coOk ? '' : 'warn'} small">${coOk ? `Connector Claude: <b>đang bật</b>, ${d.connector.grants} kết nối quyền ghi.` : d.connector.enabled ? 'Connector Claude đang bật nhưng chưa có kết nối quyền ghi: việc giao cho Claude sẽ chờ mãi.' : 'Connector Claude <b>đang tắt</b>: việc giao cho Claude sẽ không ai nhận.'} <a href="#/ket-noi-api">Kết nối API, MCP</a></div>
       <div id="aigroups">${d.groups.map(groupRow).join('')}</div>
       <label class="check"><input type="checkbox" id="aifb" ${d.fallback ? 'checked' : ''}> <span><b>Dự phòng</b>: 7h45 sáng, việc theo lịch Claude chưa làm xong thì máy chủ tự chạy bằng khóa API${d.provider ? '' : ' <span class="muted">(cần cài khóa API)</span>'}</span></label>
       <p class="muted small">Luôn dùng khóa API: ${d.api_only.map(esc).join('; ')}.</p>
       <div class="actions"><button class="btn" id="aisave">Lưu thiết lập</button></div></section>
+    ${wakeHtml(d.wake)}
     <section class="card"><h2>Việc giao cho Claude ${d.open ? `<span class="badge warn">${d.open} đang chờ</span>` : ''}</h2>
       <p class="small">Trong Claude, nhắn: <code>Làm các việc AI FarmBase đang chờ</code>. Claude dùng công cụ list_ai_jobs, get_ai_job, submit_ai_job; việc theo lịch xong thì hệ thống tự chạy tiếp (bài soạn vào trang Trợ lý AI ở trạng thái chờ duyệt). Việc bấm trên giao diện: màn hình hiện khung "Đang chờ Claude", Claude làm xong thì kết quả tự hiện. Lượt Cowork buổi sáng (7h24, thử lại mỗi giờ đến 11h24) làm các việc AI đang chờ trước, rồi mới thiết kế hình.</p>
       ${d.jobs.length ? `<div class="tscroll"><table class="cards"><thead><tr><th>Việc</th><th>Giao lúc</th><th>Tình trạng</th><th></th></tr></thead><tbody>${d.jobs.map(jobRow).join('')}</tbody></table></div>` : '<div class="muted small">Chưa có việc nào giao cho Claude.</div>'}
     </section>`;
+  const wk = (b) => api('/api/ai-settings/wake', { method: 'PUT', body: b });
+  document.getElementById('wksave').onclick = async (e) => {
+    const routine = document.getElementById('wkroutine').value.trim();
+    const token = document.getElementById('wktoken').value.trim();
+    e.target.disabled = true;
+    try { await wk({ routine, ...(token ? { token } : {}), enabled: document.getElementById('wkon').checked }); toast('Đã lưu Tự gọi Claude'); viewAiSettings(); } catch (err) { toast(err.message); e.target.disabled = false; }
+  };
+  const wt = document.getElementById('wktest');
+  if (wt) wt.onclick = async () => {
+    wt.disabled = true; wt.textContent = 'Đang gọi…';
+    try { const r = await api('/api/ai-settings/wake/test', { method: 'POST' }); toast(r.ok ? 'Claude đã nhận lời gọi, phiên làm việc đang mở' : r.error); viewAiSettings(); } catch (err) { toast(err.message); wt.disabled = false; wt.textContent = 'Gọi thử'; }
+  };
+  const wc = document.getElementById('wkclear');
+  if (wc) wc.onclick = async () => {
+    if (!(await confirmBox('Xóa mã gọi?', 'FarmBase sẽ không tự gọi Claude được nữa đến khi Quý khách dán mã mới.', 'Xóa mã', true))) return;
+    try { await wk({ clear_token: true, enabled: false }); toast('Đã xóa mã gọi'); viewAiSettings(); } catch (err) { toast(err.message); }
+  };
   document.getElementById('aisave').onclick = async (e) => {
     const groups = Object.fromEntries(d.groups.map((g) => [g.key, v.querySelector(`input[name="ai_${g.key}"]:checked`)?.value || 'api']));
     const toCo = Object.values(groups).includes('connector');
     if (toCo && !coOk && !(await confirmBox('Connector Claude chưa sẵn sàng', 'Chưa có kết nối Claude quyền ghi, việc giao cho Claude sẽ chờ đến khi Quý khách kết nối (hoặc dự phòng 7h45 chạy bằng khóa API). Vẫn lưu?', 'Vẫn lưu'))) return;
+    if (['daily', 'suggest', 'competitor'].some((k) => groups[k] === 'free' && d.groups.find((g) => g.key === k)?.route !== 'free') && !(await confirmBox('AI miễn phí cho việc dài', 'Workers AI miễn phí viết tiếng Việt và trả JSON kém Claude, việc soạn bài trợ lý, đề xuất chủ đề, phân tích đối thủ có thể lỗi hoặc bài kém hơn. Nên dùng cho Soạn bài trên giao diện. Vẫn lưu?', 'Vẫn lưu'))) return;
     e.target.disabled = true;
     try { await api('/api/ai-settings', { method: 'PUT', body: { groups, fallback: document.getElementById('aifb').checked } }); toast('Đã lưu thiết lập AI'); viewAiSettings(); } catch (err) { toast(err.message); e.target.disabled = false; }
   };

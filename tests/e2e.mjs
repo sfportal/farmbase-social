@@ -18,8 +18,17 @@ const graphWrites = [];
 let reelFull = false;
 let fbSeq = 0;
 const hookHits = []; // webhook đi: máy chủ bên thứ ba giả nhận ở /hook-ok, /hook-fail (trả lỗi 500)
+const wakeHits = []; // Tự gọi Claude: máy chủ Anthropic giả nhận lời gọi routine
 const fakeGraph = createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x');
+  if (u.pathname.startsWith('/v1/claude_code/routines/')) {
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    wakeHits.push({ path: u.pathname, headers: req.headers, body: JSON.parse(raw || '{}') });
+    res.setHeader('content-type', 'application/json');
+    if (/thuhoi/.test(req.headers.authorization || '')) { res.statusCode = 401; return res.end('{"type":"error","error":{"type":"authentication_error"}}'); }
+    return res.end(JSON.stringify({ type: 'routine_fire', claude_code_session_id: 'session_01Thu', claude_code_session_url: 'https://claude.ai/code/session_01Thu' }));
+  }
   if (u.pathname.startsWith('/hook-')) {
     let raw = '';
     for await (const chunk of req) raw += chunk;
@@ -1759,7 +1768,54 @@ step('lịch đăng: gửi duyệt, từ chối, duyệt đăng ảnh, chọn Tr
     sql(`INSERT INTO social_ai_jobs (key, task, grp, system, prompt, status, created_at) SELECT 'dồn-' || value, 'write', 'compose', 's', 'p', 'moi', 0 FROM json_each('[${Array.from({ length: 100 }, (_, i) => i).join(',')}]')`);
     r = await owner.req('/api/ai/write', { method: 'POST', body: { ...wbody, brief: 'Bài khi hàng chờ đầy' } });
     assert.equal(r.status, 429, JSON.stringify(r.data)); assert.equal(r.data.code, 'ai_jobs_full');
+    // Miễn phí (Workers AI): soạn bài trả lời ngay, không vào hàng chờ Claude (kể cả khi hàng chờ đầy)
+    a = await owner.req('/api/ai-settings', { method: 'PUT', body: { groups: { compose: 'free' } } });
+    assert.equal(a.status, 200); assert.equal(a.data.groups.compose, 'free'); assert.equal(a.data.groups.daily, 'connector');
+    a = await owner.req('/api/ai-settings');
+    assert.equal(a.data.groups.find((g) => g.key === 'compose').route, 'free'); assert.equal(a.data.free, true);
+    r = await owner.req('/api/ai/write', { method: 'POST', body: { ...wbody, brief: 'Bài miễn phí trả lời ngay' } });
+    assert.equal(r.status, 200, JSON.stringify(r.data)); assert.ok(r.data.text || r.data.content, JSON.stringify(r.data));
+    assert.equal((await owner.req('/api/ai-settings', { method: 'PUT', body: { groups: { compose: 'mien-phi' } } })).status, 400);
     sql("DELETE FROM social_ai_jobs WHERE key LIKE 'dồn-%'");
+    // Tự gọi Claude: FarmBase gọi routine Claude Code khi có việc mới (mã gọi lưu mã hóa, không trả về giao diện)
+    const TOK = 'sk-ant-oat01-' + 'MaGoiThu_'.repeat(5);
+    assert.equal((await mgr.req('/api/ai-settings/wake', { method: 'PUT', body: { enabled: false } })).status, 403, 'Quản lý không đổi được');
+    assert.equal((await owner.req('/api/ai-settings/wake', { method: 'PUT', body: { enabled: false }, origin: false })).status, 403, 'CSRF');
+    assert.equal((await owner.req('/api/ai-settings/wake', { method: 'PUT', body: { enabled: true } })).status, 400, 'chưa có mã thì không bật được');
+    assert.equal((await owner.req('/api/ai-settings/wake', { method: 'PUT', body: { token: 'sk-ant-api03-khong-dung' } })).status, 400, 'mã sai định dạng');
+    assert.equal((await owner.req('/api/ai-settings/wake', { method: 'PUT', body: { routine: 'https://evil.example/fire' } })).status, 400, 'địa chỉ không có trig_');
+    assert.equal((await owner.req('/api/ai-settings/wake/test', { method: 'POST' })).status, 400, 'chưa lưu mã thì không gọi thử');
+    r = await owner.req('/api/ai-settings/wake', { method: 'PUT', body: { routine: 'https://api.anthropic.com/v1/claude_code/routines/trig_01ThuNghiemAbc/fire', token: TOK, enabled: true } });
+    assert.equal(r.status, 200, JSON.stringify(r.data)); assert.equal(r.data.routine_id, 'trig_01ThuNghiemAbc'); assert.equal(r.data.has_token, true); assert.equal(r.data.hint, TOK.slice(-4));
+    a = await owner.req('/api/ai-settings');
+    assert.ok(!JSON.stringify(a.data).includes('sk-ant') && !JSON.stringify(a.data).includes('MaGoiThu'), 'không trả mã gọi về giao diện');
+    assert.ok(!execSync(`npx wrangler@4 d1 execute DB --local -c wrangler.test.jsonc --json --command "SELECT value FROM social_settings WHERE key = 'ai_wake'"`, { stdio: 'pipe' }).toString().includes('MaGoiThu'), 'mã gọi lưu mã hóa');
+    wakeHits.length = 0;
+    r = await owner.req('/api/ai-settings/wake/test', { method: 'POST' });
+    assert.equal(r.status, 200, JSON.stringify(r.data)); assert.equal(r.data.ok, true); assert.equal(r.data.session, 'https://claude.ai/code/session_01Thu');
+    assert.equal(wakeHits.length, 1); assert.equal(wakeHits[0].path, '/v1/claude_code/routines/trig_01ThuNghiemAbc/fire');
+    assert.equal(wakeHits[0].headers.authorization, `Bearer ${TOK}`); assert.ok(wakeHits[0].headers['anthropic-version']);
+    assert.equal((await owner.req('/api/ai-settings/wake/test', { method: 'POST' })).status, 429, 'gọi thử dồn dập bị chặn');
+    // Việc mới qua connector: gọi Claude nền 1 lần; việc tiếp theo trong 3 phút không gọi thêm
+    sql("UPDATE social_settings SET updated_at = updated_at - 600 WHERE key = 'ai_wake_lock'");
+    await owner.req('/api/ai-settings', { method: 'PUT', body: { groups: { compose: 'connector' } } });
+    wakeHits.length = 0;
+    r = await owner.req('/api/ai/write', { method: 'POST', body: { ...wbody, brief: 'Bài gọi Claude tự động 1' } });
+    assert.equal(r.status, 409, JSON.stringify(r.data));
+    for (let i = 0; i < 20 && !wakeHits.length; i++) await new Promise((ok) => setTimeout(ok, 150));
+    assert.equal(wakeHits.length, 1, 'có việc mới thì gọi Claude'); assert.match(wakeHits[0].body.text, /việc AI đang chờ/);
+    assert.ok(!wakeHits[0].body.text.includes('Bài gọi Claude'), 'không gửi đề bài trong lời gọi');
+    await owner.req('/api/ai/write', { method: 'POST', body: { ...wbody, brief: 'Bài gọi Claude tự động 2' } });
+    await new Promise((ok) => setTimeout(ok, 800));
+    assert.equal(wakeHits.length, 1, 'trong 3 phút không gọi thêm');
+    assert.ok((await owner.req('/api/ai-settings')).data.wake.today >= 2);
+    // Mã bị thu hồi: ghi lỗi dễ hiểu
+    await owner.req('/api/ai-settings/wake', { method: 'PUT', body: { token: 'sk-ant-oat01-thuhoi' + 'x'.repeat(30) } });
+    sql("UPDATE social_settings SET updated_at = updated_at - 600 WHERE key = 'ai_wake_lock'");
+    r = await owner.req('/api/ai-settings/wake/test', { method: 'POST' });
+    assert.equal(r.data.ok, false); assert.match(r.data.error, /thu hồi/);
+    assert.equal((await owner.req('/api/ai-settings/wake', { method: 'PUT', body: { clear_token: true, enabled: false } })).data.has_token, false);
+    sql("UPDATE social_ai_jobs SET status = 'huy' WHERE status IN ('moi','nhan')");
     await owner.req('/api/ai-settings', { method: 'PUT', body: { groups: { daily: 'api', compose: 'api' } } });
     step('Thiết lập AI: giao việc cho Claude qua connector, Claude nhận và trả bằng MCP, chạy dự phòng bằng khóa API, hủy việc');
   }
@@ -2324,7 +2380,7 @@ for (const [label, viewport] of [['may-tinh', { width: 1366, height: 860 }], ['d
   await page.fill('#password', NEW_ADMIN_PW);
   await page.click('button.btn');
   await page.waitForSelector('.stat');
-  for (const route of ['tong-quan', 'hop-thu', 'lich-dang', 'quy-dinh', 'fanpage', 'bai-dang', 'bao-cao', 'bao-cao-video', 'quang-cao', 'nguon-noi-dung', 'video-tham-khao', 'doi-thu', 'chu-de', 'tro-ly', 'kho-media', 'nhom-khach', 'anh-thanh-prompt', 'yeu-cau-thiet-ke', 'kenh-ve-tinh', 'lich-ve-tinh', 'nhan-vien', 'nhat-ky', 'ket-noi-api', 'tai-khoan']) {
+  for (const route of ['thiet-lap-ai', 'tong-quan', 'hop-thu', 'lich-dang', 'quy-dinh', 'fanpage', 'bai-dang', 'bao-cao', 'bao-cao-video', 'quang-cao', 'nguon-noi-dung', 'video-tham-khao', 'doi-thu', 'chu-de', 'tro-ly', 'kho-media', 'nhom-khach', 'anh-thanh-prompt', 'yeu-cau-thiet-ke', 'kenh-ve-tinh', 'lich-ve-tinh', 'nhan-vien', 'nhat-ky', 'ket-noi-api', 'tai-khoan']) {
     await page.goto(`${BASE}/#/${route}`);
     await page.waitForTimeout(['bai-dang', 'lich-dang', 'quang-cao', 'bao-cao', 'bao-cao-video', 'nguon-noi-dung', 'video-tham-khao', 'doi-thu', 'chu-de', 'tro-ly', 'kho-media', 'nhom-khach', 'yeu-cau-thiet-ke', 'kenh-ve-tinh', 'lich-ve-tinh'].includes(route) ? 1200 : 500);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);

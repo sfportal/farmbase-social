@@ -5,6 +5,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { HttpError, now } from './http.js';
 import { sha256 } from './crypto.js';
+import { wakeSoon } from './ai-wake.js';
 
 export const aiCtx = new AsyncLocalStorage();
 export const withAi = (ctx, fn) => aiCtx.run(ctx, fn);
@@ -28,7 +29,9 @@ export const TASK_LABELS = {
   cmp_item: 'Phân tích mục đối thủ', cmp_report: 'Báo cáo đối thủ',
 };
 
-// Cài đặt 'ai_route': { groups: { daily: 'api' | 'connector', ... }, fallback: true }.
+// Cách chạy: 'api' (khóa API đã cài), 'connector' (Claude của Chủ hệ thống), 'free' (Workers AI miễn phí của Cloudflare, trả lời ngay).
+export const ROUTES = ['api', 'connector', 'free'];
+// Cài đặt 'ai_route': { groups: { daily: 'api' | 'connector' | 'free', ... }, fallback: true }.
 // fallback: 7h45 Claude chưa làm xong việc theo lịch thì máy chủ tự chạy bằng khóa API (nếu có).
 export async function aiRoute(env) {
   let v = {};
@@ -37,12 +40,17 @@ export async function aiRoute(env) {
     v = JSON.parse(row?.value || '{}') || {};
   } catch { v = {}; }
   const groups = {};
-  for (const g of AI_GROUPS) groups[g.key] = v.groups?.[g.key] === 'connector' ? 'connector' : 'api';
+  for (const g of AI_GROUPS) groups[g.key] = ROUTES.includes(v.groups?.[g.key]) ? v.groups[g.key] : 'api';
   return { groups, fallback: v.fallback !== false };
 }
 export async function usesConnector(env, task) {
   const g = groupOf(task);
   return !!g && (await aiRoute(env)).groups[g] === 'connector';
+}
+// Nhóm việc chọn "Miễn phí": generate() dùng Workers AI dù đã cài khóa Claude, DeepSeek.
+export async function usesFree(env, task) {
+  const g = groupOf(task);
+  return !!g && (await aiRoute(env)).groups[g] === 'free';
 }
 export async function anyConnector(env) {
   return Object.values((await aiRoute(env)).groups).includes('connector');
@@ -80,6 +88,7 @@ export async function viaConnector(env, { task, system, prompt, maxTokens }) {
       ON CONFLICT(key) DO UPDATE SET status = 'moi', result = NULL, done_by = NULL, claimed_at = NULL, done_at = NULL, replay = excluded.replay, created_at = excluded.created_at`)
       .bind(key, task, grp, ctx.page_id || null, system, prompt, maxTokens, bg ? JSON.stringify(ctx.replay) : null, t).run();
     const fresh = await env.DB.prepare('SELECT id FROM social_ai_jobs WHERE key = ?').bind(key).first();
+    wakeSoon(env); // bật "Tự gọi Claude" thì mở phiên Claude làm ngay (tối đa 1 lần mỗi 3 phút)
     throw queued(bg, fresh?.id);
   }
   throw queued(bg, row?.id);

@@ -4,8 +4,9 @@ import { HttpError, json, readJson, now } from '../lib/http.js';
 import { requireRole } from '../lib/auth.js';
 import { audit } from '../lib/audit.js';
 import { generate, aiProvider, PROVIDER_LABELS, claudeModels, MODEL_CHOICES } from '../lib/ai.js';
-import { AI_GROUPS, API_ONLY, TASK_LABELS, aiRoute, withAi } from '../lib/ai-jobs.js';
+import { AI_GROUPS, API_ONLY, ROUTES, TASK_LABELS, aiRoute, withAi } from '../lib/ai-jobs.js';
 import { oauthCfg } from './oauth.js';
+import { wakeCfg, publicCfg, updateWake, wakeClaude, wakeSoon, GAP } from '../lib/ai-wake.js';
 import { replayJob } from './assistant.js';
 
 const KEY = 'ai_route';
@@ -36,14 +37,16 @@ export async function getAiSettings(request, env, user) {
     groups: AI_GROUPS.map(({ key, name, note, bg }) => ({ key, name, note, bg, route: route.groups[key] })),
     fallback: route.fallback, api_only: API_ONLY,
     provider: provider ? PROVIDER_LABELS[provider] : null,
+    free: !!env.AI || provider === 'fake',
     models: models ? { write: mname(models.write), fast: mname(models.fast), cheap: models.cheap === 'workers' ? 'Workers AI miễn phí' : mname(models.fast) } : null,
     connector: { enabled: cfg.enabled, grants: grants.n },
+    wake: publicCfg(await wakeCfg(env)),
     jobs: results.map((j) => jobOut(j, names)),
     open: results.filter((j) => j.status === 'moi' || j.status === 'nhan').length,
   });
 }
 
-// PUT /api/ai-settings { groups: { daily: 'api'|'connector', ... }, fallback }
+// PUT /api/ai-settings { groups: { daily: 'api'|'connector'|'free', ... }, fallback }
 export async function saveAiSettings(request, env, user) {
   requireRole(user, 'owner');
   const b = await readJson(request);
@@ -52,7 +55,7 @@ export async function saveAiSettings(request, env, user) {
   for (const g of AI_GROUPS) {
     const v = b.groups?.[g.key];
     if (v === undefined) continue;
-    if (v !== 'api' && v !== 'connector') throw new HttpError(400, 'Cách chạy không hợp lệ', 'bad_route');
+    if (!ROUTES.includes(v)) throw new HttpError(400, 'Cách chạy không hợp lệ', 'bad_route');
     groups[g.key] = v;
   }
   const fallback = typeof b.fallback === 'boolean' ? b.fallback : cur.fallback;
@@ -94,10 +97,31 @@ export async function jobRunApi(request, env, user, id) {
 
 // GET /api/ai-jobs/:id/status: giao diện chờ Claude làm xong (mọi người đăng nhập; chỉ trả tình trạng, không trả đề bài, kết quả)
 export async function jobStatus(request, env, user, id) {
-  const j = await env.DB.prepare('SELECT status FROM social_ai_jobs WHERE id = ?').bind(Number(id)).first();
+  const j = await env.DB.prepare('SELECT status, created_at FROM social_ai_jobs WHERE id = ?').bind(Number(id)).first();
   if (!j) throw new HttpError(404, 'Không tìm thấy việc', 'not_found');
+  // Màn hình đang chờ mà việc vẫn chưa ai nhận sau 3 phút (phiên Claude trước đã xong): gọi Claude lần nữa.
+  if (j.status === 'moi' && now() - j.created_at > GAP) wakeSoon(env, { reason: 'poll' });
   const st = j.status === 'dung' ? 'xong' : j.status;
   return json({ status: st, can_api: user.role === 'owner' && !!aiProvider(env) });
+}
+
+// PUT /api/ai-settings/wake { enabled, routine, token, clear_token }: tự gọi Claude (routine Claude Code) khi có việc mới.
+export async function saveWake(request, env, user) {
+  requireRole(user, 'owner');
+  const b = await readJson(request);
+  const c = await updateWake(env, b);
+  await audit(env, request, user.id, 'ai_wake_settings', null, { enabled: c.enabled, routine_id: c.routine_id, token: b.token ? 'đổi mã' : b.clear_token ? 'xóa mã' : 'giữ' });
+  return json(publicCfg(c));
+}
+
+// POST /api/ai-settings/wake/test: gọi thử ngay (không cần đang bật).
+export async function testWake(request, env, user) {
+  requireRole(user, 'owner');
+  const r = await wakeClaude(env, { reason: 'test', force: true });
+  if (r.skipped === 'off') throw new HttpError(400, 'Cần lưu mã tác vụ và mã gọi trước', 'wake_incomplete');
+  if (r.skipped === 'recent') throw new HttpError(429, 'Vừa gọi Claude, vui lòng đợi 20 giây', 'wake_recent');
+  await audit(env, request, user.id, 'ai_wake_test', null, { ok: r.ok });
+  return json({ ok: r.ok, error: r.error || null, session: r.session || null });
 }
 
 // POST /api/ai-jobs/:id/cancel
