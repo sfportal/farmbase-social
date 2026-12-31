@@ -2,6 +2,7 @@
 // không có khóa nào thì dùng Workers AI miễn phí của Cloudflare. Khóa đặt trên Cloudflare, không có trong repo.
 import Anthropic from '@anthropic-ai/sdk';
 import { HttpError } from './http.js';
+import { usesConnector, viaConnector } from './ai-jobs.js';
 
 const WORKERS_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
 
@@ -12,7 +13,7 @@ export function aiProvider(env) {
   return env.AI ? 'workers' : null;
 }
 
-export const PROVIDER_LABELS = { claude: 'Claude (Anthropic)', deepseek: 'DeepSeek', workers: 'Workers AI (miễn phí)', fake: 'AI thử nghiệm' };
+export const PROVIDER_LABELS = { connector: 'Claude của Quý khách (connector)', claude: 'Claude (Anthropic)', deepseek: 'DeepSeek', workers: 'Workers AI (miễn phí)', fake: 'AI thử nghiệm' };
 
 // Chọn model Claude theo việc để tiết kiệm chi phí:
 //  - 'fast' (tóm tắt tin, tự kiểm tra, đề xuất chủ đề): Claude Haiku 5.5, rẻ nhất.
@@ -96,16 +97,23 @@ export async function recordUsage(env, model, usage, task = 'write') {
       t.n += 1;
       t.usd = Math.round((t.usd + usd) * 1e6) / 1e6;
       if (model === 'workers') t.free += 1;
+      else if (model === 'connector') t.cn = (t.cn || 0) + 1; // Claude của Quý khách làm qua connector: không tính phí API
       else t.m = model;
       u[k] = t;
     });
   } catch (e) { console.error('usage', e?.message); }
 }
 
-export async function generate(env, { system, prompt, maxTokens = 1200, tier = 'write', task }) {
+export async function generate(env, { system, prompt, maxTokens = 1200, tier = 'write', task, forceApi = false }) {
   let provider = aiProvider(env);
   // Tác vụ để thống kê chi phí: lấy từ nhãn [VIEC:...] trong prompt, không có thì là viết bài.
   task = task || (String(prompt).match(/\[VIEC:(\w+)\]/) || [])[1] || 'write';
+  // Chủ hệ thống chọn giao nhóm việc này cho Claude qua connector (trang Thiết lập AI): không gọi API, lấy kết quả Claude đã làm.
+  if (!forceApi && env.DB && (await usesConnector(env, task))) {
+    const r = await viaConnector(env, { task, system, prompt, maxTokens });
+    await recordUsage(env, 'connector', null, task);
+    return r;
+  }
   // Tầng 'cheap' (đọc, lọc tin hằng ngày): Claude điều phối nhưng giao cho Workers AI miễn phí để tiết kiệm.
   if (tier === 'cheap') {
     if (provider === 'claude' && env.AI && (await claudeModels(env)).cheap === 'workers') provider = 'workers';

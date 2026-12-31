@@ -194,7 +194,7 @@ function sql(command) {
 
 // Làm sạch D1 cục bộ và thêm 2 Fanpage giả để thử phân quyền.
 // Chạy lại nhiều lần được: xóa cả dữ liệu do lần chạy trước tạo (giữ 11 đối thủ, mẫu quảng cáo có sẵn trong migration).
-sql("PRAGMA defer_foreign_keys = ON; DELETE FROM social_webhook_deliveries; DELETE FROM social_webhooks; DELETE FROM social_sat_clicks; DELETE FROM social_sat_links; DELETE FROM social_sat_posts; DELETE FROM social_sat_items; DELETE FROM social_sat_accounts; DELETE FROM social_sat_channels; DELETE FROM social_design_request_files; DELETE FROM social_design_requests; DELETE FROM social_media; DELETE FROM social_videos; DELETE FROM social_competitor_items WHERE source != 'manual' OR created_by IS NOT NULL OR competitor_id IN (SELECT id FROM social_competitors WHERE created_by IS NOT NULL); DELETE FROM social_competitors WHERE created_by IS NOT NULL; UPDATE social_competitors SET last_fetch_at = NULL, last_error = NULL, feed_url = NULL, feed_type = NULL; DELETE FROM social_design_files; DELETE FROM social_design_jobs; DELETE FROM social_oauth_tokens; DELETE FROM social_oauth_codes; DELETE FROM social_oauth_clients; DELETE FROM social_api_keys; DELETE FROM social_topic_suggestions; DELETE FROM social_plans; DELETE FROM social_knowledge; UPDATE social_content SET topic_id = NULL; DELETE FROM social_topics; DELETE FROM social_sources; DELETE FROM social_messages; DELETE FROM social_conversations; DELETE FROM social_settings; DELETE FROM social_content; DELETE FROM social_sessions; DELETE FROM social_user_pages; DELETE FROM social_oauth_states; DELETE FROM social_audit_log; DELETE FROM social_pages; DELETE FROM social_users;");
+sql("PRAGMA defer_foreign_keys = ON; DELETE FROM social_webhook_deliveries; DELETE FROM social_webhooks; DELETE FROM social_sat_clicks; DELETE FROM social_sat_links; DELETE FROM social_sat_posts; DELETE FROM social_sat_items; DELETE FROM social_sat_accounts; DELETE FROM social_sat_channels; DELETE FROM social_design_request_files; DELETE FROM social_design_requests; DELETE FROM social_media; DELETE FROM social_videos; DELETE FROM social_competitor_items WHERE source != 'manual' OR created_by IS NOT NULL OR competitor_id IN (SELECT id FROM social_competitors WHERE created_by IS NOT NULL); DELETE FROM social_competitors WHERE created_by IS NOT NULL; UPDATE social_competitors SET last_fetch_at = NULL, last_error = NULL, feed_url = NULL, feed_type = NULL; DELETE FROM social_design_files; DELETE FROM social_design_jobs; DELETE FROM social_ai_jobs; DELETE FROM social_oauth_tokens; DELETE FROM social_oauth_codes; DELETE FROM social_oauth_clients; DELETE FROM social_api_keys; DELETE FROM social_topic_suggestions; DELETE FROM social_plans; DELETE FROM social_knowledge; UPDATE social_content SET topic_id = NULL; DELETE FROM social_topics; DELETE FROM social_sources; DELETE FROM social_messages; DELETE FROM social_conversations; DELETE FROM social_settings; DELETE FROM social_content; DELETE FROM social_sessions; DELETE FROM social_user_pages; DELETE FROM social_oauth_states; DELETE FROM social_audit_log; DELETE FROM social_pages; DELETE FROM social_users;");
 const KEY = 'khoa-thu-nghiem-chi-dung-tren-may';
 const encA = await encryptSecret('ma-trang-111', KEY);
 const encB = await encryptSecret('ma-trang-222', KEY);
@@ -1634,6 +1634,89 @@ step('lịch đăng: gửi duyệt, từ chối, duyệt đăng ảnh, chọn Tr
   assert.equal((await own2.req('/api/auth/change-password', { method: 'POST', body: { current_password: 'ChuHai-OAuth-2026', new_password: 'ChuHai-OAuth-2027' } })).status, 200);
   assert.equal((await mcp(t3.access_token, 'tools/list')).status, 401, 'đổi mật khẩu thì ngắt kết nối Claude');
   assert.equal((await mcp(tOwn.access_token, 'tools/list')).status, 200);
+  // Thiết lập AI: giao việc cho Claude qua connector (hàng chờ), Claude nhận và trả bằng MCP, hệ thống tự chạy tiếp
+  {
+    assert.equal((await mgr.req('/api/ai-settings')).status, 403, 'chỉ Chủ hệ thống xem Thiết lập AI');
+    assert.equal((await owner.req('/api/ai-settings', { method: 'PUT', body: { groups: { daily: 'connector' } }, origin: false })).status, 403, 'CSRF');
+    let a = await owner.req('/api/ai-settings');
+    assert.equal(a.status, 200, JSON.stringify(a.data));
+    assert.ok(a.data.groups.every((g) => g.route === 'api') && a.data.fallback === true, 'mặc định khóa API, bật dự phòng');
+    assert.equal((await owner.req('/api/ai-settings', { method: 'PUT', body: { groups: { daily: 'x' } } })).status, 400);
+    a = await owner.req('/api/ai-settings', { method: 'PUT', body: { groups: { daily: 'connector', compose: 'connector' } } });
+    assert.equal(a.status, 200); assert.equal(a.data.groups.daily, 'connector'); assert.equal(a.data.groups.learn, 'api');
+    const tw = await connect({ scope: 'write' });
+    const tr = await connect({ scope: 'read' });
+    const names = (t) => mcp(t, 'tools/list').then((z) => z.data.result.tools.map((x) => x.name));
+    assert.ok((await names(tw.access_token)).includes('submit_ai_job'), 'kết nối Claude quyền ghi thấy công cụ việc AI');
+    assert.ok(!(await names(tr.access_token)).includes('list_ai_jobs'), 'quyền đọc không thấy');
+    assert.equal((await mcp(tr.access_token, 'tools/call', { name: 'list_ai_jobs', arguments: {} })).data.result.isError, true);
+    const call = async (name, args = {}) => { const z = await mcp(tw.access_token, 'tools/call', { name, arguments: args }); assert.ok(!z.data.result.isError, z.data.result.content[0].text); return JSON.parse(z.data.result.content[0].text); };
+    // Soạn bài ngày mai cho Trang 111: lần chạy đầu chỉ giao việc cho Claude, chưa có bài
+    const tmr = new Date(Date.now() + 7 * 3600e3 + 86400e3).toISOString().slice(0, 10);
+    sql(`DELETE FROM social_content WHERE page_id = '111' AND json_extract(ai_meta, '$.date') = '${tmr}'`);
+    r = await owner.req('/api/assistant/run', { method: 'POST', body: { page_id: '111', steps: ['drafts'] } });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    assert.ok(r.data.log.some((l) => /đã giao cho Claude/.test(l)), r.data.log.join(' | '));
+    const drafts = async () => (await owner.req('/api/assistant?page_id=111')).data.drafts.filter((x) => x.ai_meta.date === tmr && x.ai_meta.kind !== 'share');
+    assert.equal((await drafts()).length, 0, 'chưa có bài khi Claude chưa làm');
+    let L = await call('list_ai_jobs');
+    assert.equal(L.jobs.length, 1); assert.equal(L.jobs[0].task, 'draft'); assert.equal(L.jobs[0].page_id, '111');
+    let J = await call('get_ai_job', { id: L.jobs[0].id });
+    assert.ok(J.system && J.prompt.includes('[VIEC:draft]') && J.how, 'đề bài đủ vai trò, yêu cầu, cách trả');
+    assert.equal((await owner.req('/api/ai-settings')).data.jobs[0].status, 'nhan');
+    const post = (o) => ({ option: o, topic_id: 0, hook: `Câu mở bài ${o}`, message: `Câu mở bài ${o}. Bài Claude viết qua connector, phương án ${o}, nói về cách ghi nhật ký vườn mỗi ngày để bà con dễ truy xuất.`, visual: 'Ảnh thật vườn sầu riêng', media_prompt: 'Ảnh thật, khung 4:5, vườn sầu riêng buổi sáng, nông dân ghi sổ nhật ký. '.repeat(2), reason: 'Bám kế hoạch' });
+    let S = await call('submit_ai_job', { id: J.id, result: JSON.stringify({ posts: [post('A'), post('B')] }) });
+    assert.ok(S.log.some((l) => /đã giao cho Claude/.test(l)), 'chạy tiếp: giao việc kiểm tra bài');
+    // Kiểm tra từng phương án (cũng qua Claude), xong mới lưu cả 2 phương án
+    for (let i = 0; i < 2; i++) {
+      L = await call('list_ai_jobs');
+      assert.equal(L.jobs.length, 1, JSON.stringify(L)); assert.equal(L.jobs[0].task, 'check');
+      J = await call('get_ai_job', { id: L.jobs[0].id });
+      S = await call('submit_ai_job', { id: J.id, result: '{"ok":true,"issues":[]}' });
+      if (i === 0) assert.equal((await drafts()).length, 0, 'chưa lưu khi còn phương án chưa kiểm tra');
+    }
+    // Lưu xong 2 phương án thì soạn tiếp bài chia sẻ tin báo (cũng qua Claude), rồi kiểm tra bài đó
+    for (const [task, result] of [['share', JSON.stringify({ pick: 1, topic_id: 0, hook: 'Tin mới về truy xuất', message: 'Tin mới về yêu cầu truy xuất sầu riêng. Bà con lưu ý ghi nhật ký vườn đầy đủ để đáp ứng yêu cầu mới, có gì chưa rõ nhắn Trang để được hướng dẫn.', reason: 'Liên quan chủ đề' })], ['check', '{"ok":true,"issues":[]}']]) {
+      L = await call('list_ai_jobs');
+      assert.equal(L.jobs.length, 1, JSON.stringify(L)); assert.equal(L.jobs[0].task, task);
+      S = await call('submit_ai_job', { id: (await call('get_ai_job', { id: L.jobs[0].id })).id, result });
+    }
+    assert.equal(S.pending, 0, JSON.stringify(S));
+    assert.equal((await owner.req('/api/assistant?page_id=111')).data.drafts.filter((x) => x.ai_meta.date === tmr && x.ai_meta.kind === 'share').length, 1, 'có bài chia sẻ do Claude viết');
+    const ds = await drafts();
+    assert.equal(ds.length, 2, 'đủ 2 phương án sau khi Claude làm xong');
+    assert.ok(ds.every((x) => x.status === 'pending' && /connector/.test(x.ai_meta.provider) && /connector/.test(x.ai_meta.check.by)), JSON.stringify(ds.map((x) => x.ai_meta)));
+    assert.ok(ds.some((x) => x.message.includes('phương án A')));
+    assert.equal((await call('list_ai_jobs')).jobs.length, 0);
+    J = (await owner.req('/api/ai-settings')).data.jobs[0];
+    assert.equal((await mcp(tw.access_token, 'tools/call', { name: 'submit_ai_job', arguments: { id: J.id, result: 'lần 2' } })).data.result.isError, true, 'không trả 2 lần');
+    // Soạn bài trên giao diện qua connector: chờ Claude, Chủ hệ thống chạy dự phòng bằng khóa API, bấm lại thì nhận kết quả
+    const wbody = { brief: 'Mời dự hội thảo truy xuất', page_ids: ['222'], length: 'ngan' };
+    r = await owner.req('/api/ai/write', { method: 'POST', body: wbody });
+    assert.equal(r.status, 409, JSON.stringify(r.data)); assert.equal(r.data.code, 'ai_queued');
+    a = await owner.req('/api/ai-settings');
+    const wj = a.data.jobs.find((j) => j.task === 'write' && j.status === 'moi');
+    assert.ok(wj && !wj.auto && a.data.open === 1);
+    assert.equal((await mgr.req(`/api/ai-jobs/${wj.id}/api`, { method: 'POST' })).status, 403);
+    r = await owner.req(`/api/ai-jobs/${wj.id}/api`, { method: 'POST' });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    assert.equal((await owner.req(`/api/ai-jobs/${wj.id}/api`, { method: 'POST' })).status, 404, 'không chạy lại việc đã xong');
+    r = await owner.req('/api/ai/write', { method: 'POST', body: wbody });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    // Hủy việc đang chờ
+    r = await owner.req('/api/ai/write', { method: 'POST', body: { ...wbody, brief: 'Bài khác để hủy' } });
+    const cj = (await owner.req('/api/ai-settings')).data.jobs.find((j) => j.status === 'moi');
+    assert.equal((await owner.req(`/api/ai-jobs/${cj.id}/cancel`, { method: 'POST' })).status, 200);
+    assert.equal((await call('list_ai_jobs')).jobs.length, 0);
+    // Thống kê chi phí ghi lượt Claude qua connector
+    r = await owner.req('/api/assistant?page_id=111');
+    assert.ok(JSON.stringify(r.data.usage).includes('"cn"'), 'đếm lượt Claude qua connector');
+    r = await owner.req('/api/audit?summary=0');
+    const acts2 = (r.data.entries || []).map((l) => l.action);
+    assert.ok(['ai_route_settings', 'ai_job_done', 'ai_job_api', 'ai_job_cancelled'].every((x) => acts2.includes(x)), 'ghi nhật ký thiết lập AI');
+    await owner.req('/api/ai-settings', { method: 'PUT', body: { groups: { daily: 'api', compose: 'api' } } });
+    step('Thiết lập AI: giao việc cho Claude qua connector, Claude nhận và trả bằng MCP, chạy dự phòng bằng khóa API, hủy việc');
+  }
   // Đăng ký dồn dập: tối đa 30 ứng dụng mới mỗi giờ
   let lastReg = 0;
   for (let i = 0; i < 32 && lastReg !== 429; i++) lastReg = (await jpost('/api/oauth/register', { redirect_uris: [CB] })).status;

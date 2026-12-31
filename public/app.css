@@ -708,3 +708,8 @@ table.rep td.vname { white-space: normal; }
 .vtable th, .vtable td { text-align: left; padding: 3px 24px 3px 0; border-bottom: 1px solid var(--line); }
 @media (max-width: 720px) { .vname { min-width: 0; } }
 .auth .card.consent { max-width: 540px; }
+/* Thiết lập AI */
+.aigrp { display: flex; gap: 12px; justify-content: space-between; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--line, #e5e7eb); }
+.aigrp .aipick { flex: none; gap: 14px; }
+.aigrp .aipick .check { min-height: 44px; align-items: center; }
+@media (max-width: 640px) { .aigrp { flex-direction: column; align-items: stretch; } }

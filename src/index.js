@@ -28,6 +28,7 @@ import * as clipReport from './routes/clip-report.js';
 import { runClipStats } from './lib/clip-stats.js';
 import * as webhooks from './routes/webhooks.js';
 import * as oauth from './routes/oauth.js';
+import * as aiSettings from './routes/ai-settings.js';
 
 // [method, mẫu đường dẫn, hàm, tùy chọn]
 // machine: Cowork (Claude Desktop) gọi bằng mã kết nối Bearer, không cookie nên không cần kiểm tra cùng nguồn; mã kết nối chỉ mở được các API này ·
@@ -153,6 +154,10 @@ const ROUTES = [
   ['GET', '/api/claude-oauth', oauth.getSettings],
   ['PUT', '/api/claude-oauth', oauth.saveSettings],
   ['POST', '/api/claude-oauth/:id/revoke', oauth.revokeConnection],
+  ['GET', '/api/ai-settings', aiSettings.getAiSettings],
+  ['PUT', '/api/ai-settings', aiSettings.saveAiSettings],
+  ['POST', '/api/ai-jobs/:id/api', aiSettings.jobRunApi],
+  ['POST', '/api/ai-jobs/:id/cancel', aiSettings.jobCancel],
   ['GET', '/api/huong-dan/lien-he', openapi.docsContact, { public: true }],
   ['GET', '/api/api-keys', openapi.listApiKeys],
   ['POST', '/api/api-keys', openapi.createApiKey],
@@ -335,7 +340,7 @@ export default {
     // Gói miễn phí chỉ cho 5 lịch Cron cho cả tài khoản (dùng chung với các Worker khác),
     // nên Worker này dùng đúng 1 lịch "0,15,45 0,22,23 * * *" (giờ UTC) và tự chia việc theo giờ:
     // 7h00 VN: trợ lý AI; 5h15 VN: video YouTube tham khảo; 5h45, 6h15, 6h45 VN: cập nhật đối thủ;
-    // 5h00, 6h00, 7h15, 7h45 VN: lưu số liệu từng clip Reels của ngày.
+    // 5h00, 6h00, 7h15, 7h45 VN: lưu số liệu từng clip Reels của ngày; 7h45 VN thêm: việc AI giao Claude chưa xong thì chạy bằng khóa API.
     const d = new Date(event.scheduledTime || Date.now());
     const h = d.getUTCHours();
     const m = d.getUTCMinutes();
@@ -344,6 +349,7 @@ export default {
     if (h === 0 && m < 10) return run('assistant', assistant.runDaily(env));
     if (h === 22 && m >= 10 && m < 30) return run('videos', videos.runVideos(env));
     if ((h === 22 && m >= 40) || (h === 23 && m >= 10)) return run('competitors', competitors.runCompetitors(env, { staleHours: 20 }));
+    if (h === 0 && m >= 40) run('ai-fallback', aiSettings.fallbackDue(env));
     return run('clips', runClipStats(env));
   },
 };
