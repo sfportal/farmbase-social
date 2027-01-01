@@ -1525,6 +1525,54 @@ step('lịch đăng: gửi duyệt, từ chối, duyệt đăng ảnh, chọn Tr
   assert.ok(['111', '222'].every((id) => JSON.parse(r.data.result.content[0].text).pages.some((p) => p.id === id)), 'mã không giới hạn thấy mọi Fanpage');
   assert.equal((await ax(wk, '/api/mcp', { jsonrpc: '2.0', id: 6, method: 'khong/co' })).data.error.code, -32601);
   assert.equal((await fetch(`${BASE}/api/mcp`)).status, 405);
+  assert.equal((await fetch(`${BASE}/api/mcp`, { method: 'DELETE' })).status, 405, 'không giữ phiên: DELETE trả 405');
+  // Bản cũ vẫn chạy: 2025-11-25 nhận đúng, bản lạ trả bản mới nhất của thế hệ cũ, gói nhiều yêu cầu trong mảng vẫn được
+  r = await ax(rk, '/api/mcp', { jsonrpc: '2.0', id: 11, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'thu', version: '1' } } });
+  assert.equal(r.data.result.protocolVersion, '2025-11-25');
+  r = await ax(rk, '/api/mcp', { jsonrpc: '2.0', id: 12, method: 'initialize', params: { protocolVersion: '2030-01-01', capabilities: {} } });
+  assert.equal(r.data.result.protocolVersion, '2025-11-25');
+  r = await ax(rk, '/api/mcp', [{ jsonrpc: '2.0', id: 13, method: 'ping' }, { jsonrpc: '2.0', id: 14, method: 'tools/list' }]);
+  assert.equal(r.data.length, 2); assert.ok(r.data[1].result.tools.length);
+  // Thế hệ mới (MCP 2026-07-28): không bắt tay, _meta mỗi yêu cầu, tiêu đề phải khớp thân
+  const V = '2026-07-28';
+  const mm = (key, method, params = {}, { version = V, headers = {}, meta } = {}) => fetch(`${BASE}/api/mcp`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': version, 'mcp-method': method, ...(params.name ? { 'mcp-name': params.name } : {}), ...headers },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 'm1', method, params: { ...params, _meta: meta || { 'io.modelcontextprotocol/protocolVersion': version, 'io.modelcontextprotocol/clientInfo': { name: 'thu-moi', version: '1' }, 'io.modelcontextprotocol/clientCapabilities': {} } } }),
+  }).then(async (x) => ({ status: x.status, data: await x.json() }));
+  r = await mm(rk, 'server/discover');
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.result.resultType, 'complete');
+  assert.deepEqual(r.data.result.supportedVersions.slice(0, 2), [V, '2025-11-25']);
+  assert.ok(r.data.result.capabilities.tools && r.data.result.instructions.includes('list_pages') && r.data.result.ttlMs >= 0 && r.data.result.cacheScope === 'private');
+  assert.equal(r.data.result._meta['io.modelcontextprotocol/serverInfo'].name, 'farmbase-social');
+  r = await mm(rk, 'tools/list');
+  assert.equal(r.data.result.resultType, 'complete'); assert.equal(r.data.result.cacheScope, 'private');
+  assert.ok(r.data.result.tools.some((t) => t.name === 'list_posts') && !r.data.result.tools.some((t) => t.name === 'create_post'), 'thế hệ mới vẫn lọc công cụ theo quyền mã');
+  r = await mm(wk, 'tools/call', { name: 'list_pages', arguments: {} });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.result.resultType, 'complete');
+  assert.ok(JSON.parse(r.data.result.content[0].text).pages.length >= 2);
+  r = await mm(rk, 'tools/call', { name: 'create_post', arguments: { page_id: '111', message: 'Thử ghi bằng mã đọc, thế hệ mới' } });
+  assert.equal(r.data.result.isError, true, 'mã đọc vẫn không ghi được');
+  r = await mm(rk, 'tools/list', {}, { version: '2099-01-01' });
+  assert.equal(r.status, 400); assert.equal(r.data.error.code, -32022); assert.ok(r.data.error.data.supported.includes(V)); assert.equal(r.data.error.data.requested, '2099-01-01');
+  r = await mm(rk, 'tools/list', {}, { headers: { 'mcp-protocol-version': '2025-06-18' } });
+  assert.equal(r.status, 400); assert.equal(r.data.error.code, -32020, 'tiêu đề phiên bản không khớp _meta');
+  r = await mm(rk, 'tools/list', {}, { headers: { 'mcp-method': 'tools/call' } });
+  assert.equal(r.data.error.code, -32020, 'Mcp-Method không khớp');
+  r = await mm(rk, 'tools/call', { name: 'list_pages', arguments: {} }, { headers: { 'mcp-name': 'list_posts' } });
+  assert.equal(r.data.error.code, -32020, 'Mcp-Name không khớp');
+  r = await mm(rk, 'tools/call', { name: 'list_pages', arguments: {} }, { headers: { 'mcp-name': `=?base64?${Buffer.from('list_pages').toString('base64')}?=` } });
+  assert.equal(r.status, 200, 'Mcp-Name mã hóa base64 vẫn khớp');
+  r = await mm(rk, 'tools/list', {}, { meta: { 'io.modelcontextprotocol/protocolVersion': V } });
+  assert.equal(r.status, 400); assert.equal(r.data.error.code, -32602, 'thiếu clientCapabilities');
+  r = await mm(rk, 'tools/list', {}, { meta: {} });
+  assert.equal(r.status, 400); assert.equal(r.data.error.code, -32602, 'có tiêu đề bản mới nhưng thiếu _meta');
+  r = await mm(rk, 'ping');
+  assert.equal(r.status, 404); assert.equal(r.data.error.code, -32601, 'bản mới bỏ ping');
+  r = await mm(rk, 'initialize');
+  assert.equal(r.status, 404);
 
   // Đăng clip qua API: tải clip vào Kho, tạo bài Reels chờ duyệt có giờ hẹn, sửa, nháp rồi gửi duyệt, tạo nhiều bài
   const up = (key, q, buf, type) => fetch(`${BASE}/api/v1/media?${q}`, { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': type }, body: buf }).then(async (x) => ({ status: x.status, data: await x.json() }));
@@ -1646,6 +1694,7 @@ step('lịch đăng: gửi duyệt, từ chối, duyệt đăng ảnh, chọn Tr
   meta = await (await raw('/.well-known/oauth-authorization-server')).json();
   assert.equal(meta.issuer, BASE); assert.deepEqual(meta.code_challenge_methods_supported, ['S256']); assert.deepEqual(meta.token_endpoint_auth_methods_supported, ['none']);
   assert.equal(meta.registration_endpoint, `${BASE}/api/oauth/register`);
+  assert.equal(meta.authorization_response_iss_parameter_supported, true);
   x = await raw('/api/mcp', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
   assert.equal(x.headers.get('www-authenticate'), `Bearer resource_metadata="${BASE}/.well-known/oauth-protected-resource/api/mcp"`);
   x = await raw('/api/mcp', { method: 'POST', headers: { authorization: 'Bearer fbo_' + 'x'.repeat(43), 'content-type': 'application/json' }, body: '{}' });
@@ -1688,6 +1737,7 @@ step('lịch đăng: gửi duyệt, từ chối, duyệt đăng ảnh, chọn Tr
   assert.equal(r.status, 200, JSON.stringify(r.data));
   let back = new URL(r.data.redirect);
   assert.equal(back.origin + back.pathname, CB); assert.equal(back.searchParams.get('state'), 'trang-thai-1');
+  assert.equal(back.searchParams.get('iss'), BASE, 'RFC 9207: kèm iss khi quay về Claude');
   const code1 = back.searchParams.get('code');
   // Đổi mã: PKCE, đúng ứng dụng, đúng địa chỉ trả về, dùng 1 lần
   assert.equal((await form({ grant_type: 'authorization_code', code: code1, client_id: clientId, redirect_uri: CB, code_verifier: pkce().verifier })).data.error, 'invalid_grant', 'sai PKCE');

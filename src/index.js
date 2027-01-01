@@ -145,6 +145,7 @@ const ROUTES = [
   ['POST', '/api/v1/conversations/:id/reply', openapi.v1Reply, { api: 'read' }],
   ['POST', '/api/mcp', openapi.mcp, { api: 'read' }],
   ['GET', '/api/mcp', openapi.mcpGet, { public: true }],
+  ['DELETE', '/api/mcp', openapi.mcpGet, { public: true, external: true }],
   // Kết nối Claude qua OAuth 2.1 cho /api/mcp (Chủ hệ thống bật, tắt; mặc định tắt). register, token, revoke do máy chủ Claude gọi.
   ['POST', '/api/oauth/register', oauth.register, { public: true, external: true }],
   ['GET', '/api/oauth/authorize', oauth.authorize, { public: true }],
