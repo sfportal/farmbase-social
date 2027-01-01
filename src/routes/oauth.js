@@ -76,6 +76,8 @@ export async function wellKnown(request, env, path) {
       token_endpoint_auth_methods_supported: ['none'],
       revocation_endpoint_auth_methods_supported: ['none'],
       scopes_supported: OAUTH_SCOPES,
+      // RFC 9207 (MCP 2026-07-28): mọi lần quay về Claude đều kèm iss = issuer ở trên.
+      authorization_response_iss_parameter_supported: true,
     }, 200, { 'cache-control': 'max-age=300' });
   }
   return null;
@@ -132,7 +134,7 @@ async function checkRequest(env, request, raw) {
   if (!kind || !redirectMatches(registered, p.redirect_uri)) throw new HttpError(400, 'Địa chỉ trả về không hợp lệ', 'bad_redirect');
   if (kind === 'loopback' && !cfg.loopback) throw new HttpError(403, 'Kết nối từ Claude Code (localhost) đang tắt. Bật ô "Cho phép Claude Code" trên trang Kết nối API, MCP nếu đúng là Quý khách đang kết nối.', 'loopback_off');
   // Từ đây lỗi được báo về Claude qua địa chỉ trả về.
-  const back = (error, desc) => Object.assign(new HttpError(400, desc, error), { redirect: withQuery(p.redirect_uri, { error, error_description: desc, state: p.state || undefined }) });
+  const back = (error, desc) => Object.assign(new HttpError(400, desc, error), { redirect: withQuery(p.redirect_uri, { error, error_description: desc, state: p.state || undefined, iss: origin(request) }) });
   if (p.response_type !== 'code') throw back('unsupported_response_type', 'Chỉ hỗ trợ response_type=code');
   if (p.code_challenge_method !== 'S256' || !/^[A-Za-z0-9_-]{43}$/.test(p.code_challenge)) throw back('invalid_request', 'Bắt buộc PKCE S256');
   if (p.resource && p.resource.replace(/\/+$/, '') !== mcpUrl(request)) throw back('invalid_target', 'resource không đúng máy chủ MCP này');
@@ -210,7 +212,7 @@ export async function approve(request, env, user) {
     .bind(await sha256(code), r.client.id, grant.id, r.p.redirect_uri, r.p.code_challenge, t + CODE_TTL).run();
   await env.DB.prepare('UPDATE social_oauth_clients SET last_used_at = ? WHERE id = ?').bind(t, r.client.id).run();
   await audit(env, request, user.id, 'claude_connected', name, { id: grant.id, scope: b.scope === 'write' ? 'write' : 'read', pages: pages.length ? pages : 'all', inbox, redirect: new URL(r.p.redirect_uri).host });
-  return json({ redirect: withQuery(r.p.redirect_uri, { code, state: r.p.state || undefined }) });
+  return json({ redirect: withQuery(r.p.redirect_uri, { code, state: r.p.state || undefined, iss: origin(request) }) });
 }
 
 // POST /api/oauth/deny { params }: từ chối, quay về Claude với access_denied.
@@ -219,7 +221,7 @@ export async function deny(request, env, user) {
   const b = await readJson(request);
   let r;
   try { r = await checkRequest(env, request, b.params); } catch (e) { if (e.redirect) return json({ redirect: e.redirect }); throw e; }
-  return json({ redirect: withQuery(r.p.redirect_uri, { error: 'access_denied', error_description: 'Chủ hệ thống đã từ chối', state: r.p.state || undefined }) });
+  return json({ redirect: withQuery(r.p.redirect_uri, { error: 'access_denied', error_description: 'Chủ hệ thống đã từ chối', state: r.p.state || undefined, iss: origin(request) }) });
 }
 
 // ---------- Mã truy cập ----------
