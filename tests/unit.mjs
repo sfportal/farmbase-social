@@ -214,3 +214,25 @@ console.log('unit: đạt');
   assert.deepEqual(dailyGrowth([{ at: T('2026-12-27T05:00:00'), views: 100 }, { at: T('2026-12-28T05:00:00'), views: 90 }], 0), [{ day: '2026-12-27', views: 0 }], 'Facebook giảm số thì tính 0');
   console.log('unit: báo cáo từng video đạt');
 }
+
+// Kênh YouTube: kiểm tra tiêu đề, mô tả, thẻ, giờ hẹn và thân yêu cầu gửi YouTube
+{
+  const { cleanTitle, cleanDescription, cleanTags, cleanSchedule, videoResource } = await import('../src/routes/youtube.js');
+  assert.equal(cleanTitle('  Sầu   riêng  '), 'Sầu riêng');
+  assert.throws(() => cleanTitle('a <b>'), /dấu </);
+  assert.throws(() => cleanTitle('ắ'.repeat(101)), /100 ký tự/);
+  assert.equal(cleanTitle('ắ'.repeat(100)).length, 100, 'đếm theo ký tự, không theo byte');
+  assert.throws(() => cleanDescription('đ'.repeat(2600)), /5.000 byte/, 'chữ có dấu 2 byte: 2.600 chữ vượt 5.000 byte');
+  assert.deepEqual(cleanTags('#Sầu riêng, sầu riêng, ,FarmBase,<x>'), ['Sầu riêng', 'FarmBase', 'x']);
+  assert.deepEqual(cleanTags(['a', 'b']), ['a', 'b']);
+  assert.throws(() => cleanTags(Array.from({ length: 60 }, (_, i) => `the so ${i}`)), /500 ký tự/, 'thẻ có dấu cách tính thêm 2 ký tự');
+  const t0 = 1_800_000_000;
+  assert.equal(cleanSchedule('', t0), null);
+  assert.throws(() => cleanSchedule(t0 + 600, t0), /15 phút/);
+  assert.throws(() => cleanSchedule(t0 + 200 * 86400, t0), /180 ngày/);
+  const base = { title: 'T', description: 'D', tags: '["a"]', category_id: '27', privacy: 'unlisted', made_for_kids: 0, ai_label: 1 };
+  assert.deepEqual(videoResource({ ...base, scheduled_at: null }, t0).status, { privacyStatus: 'unlisted', selfDeclaredMadeForKids: false, containsSyntheticMedia: true, embeddable: true });
+  const s = videoResource({ ...base, privacy: 'public', scheduled_at: t0 + 3600 }, t0);
+  assert.deepEqual([s.status.privacyStatus, s.status.publishAt, s.snippet.tags, s.snippet.defaultLanguage], ['private', new Date((t0 + 3600) * 1000).toISOString(), ['a'], 'vi']);
+  console.log('unit: kênh YouTube đạt');
+}

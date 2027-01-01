@@ -23,6 +23,7 @@ Chạy trên Cloudflare Workers + D1 (gói miễn phí; dùng chung D1 `farmbase
 | Thêm | Kho kiến thức (tài liệu, tin tức tự đọc, góp ý), đề xuất cập nhật chủ đề | Xong |
 | Thêm | Trợ lý AI 7h00 mỗi sáng: kế hoạch tuần, 1–2 bài cho ngày mai chờ duyệt, tự kiểm tra, lý do, gợi ý website, góp ý để viết lại | Xong |
 | Thêm | Kênh vệ tinh (menu "Kênh vệ tinh"): kênh, tài khoản nền tảng, trụ nội dung, lịch tuần, video từ ý tưởng tới đã đăng, số liệu từng bài, gợi ý làm series (quy tắc 1,5 lần), liên kết rút gọn `/r/<mã>` gắn UTM và đếm lượt bấm theo ngày, lịch video mọi kênh | Xong |
+| Thêm | Kênh YouTube (menu "Kênh YouTube"): kết nối kênh bằng đăng nhập Google, gắn kênh với Fanpage để phân quyền, soạn video từ Kho, gửi duyệt, duyệt thì tải lên YouTube (đăng ngay hoặc hẹn giờ bằng lịch của YouTube), hủy hẹn giờ, ảnh bìa, nhãn AI, số liệu kênh và video | Xong |
 | 4 | CRM mini, ghi đơn, báo cáo tuần | Chưa làm |
 
 ## API
@@ -35,6 +36,13 @@ Hẹn giờ dùng `scheduled_publish_time` của Facebook (10 phút đến 30 ng
 | GET | `/api/health` | Công khai |
 | GET | `/r/:code` | Công khai: liên kết rút gọn của kênh vệ tinh, chuyển tới trang đích kèm UTM, đếm lượt bấm (bỏ qua trình xem trước link) |
 | GET | `/api/satellite`, `/api/satellite/channels/:id`, `/api/satellite/items?from=&days=` | Trừ CSKH |
+| GET | `/api/yt/connect`, `/api/yt/callback` | Chủ hệ thống: kết nối kênh YouTube bằng đăng nhập Google |
+| GET | `/api/yt/status` | Chủ hệ thống: đã cài `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` chưa, địa chỉ chuyển hướng |
+| GET | `/api/yt/channels`, `/api/yt/channels/:id/recent`, `/api/yt/videos?channel_id=&status=` | Trừ CSKH, theo Fanpage gắn với kênh |
+| PATCH, POST | `/api/yt/channels/:id` (gắn Fanpage), `/api/yt/channels/:id/disconnect` | Chủ hệ thống |
+| POST | `/api/yt/channels/:id/refresh` | Chủ hệ thống, Quản lý: số liệu kênh và video |
+| POST, PATCH, DELETE | `/api/yt/videos`, `/api/yt/videos/:id`, `/api/yt/videos/:id/submit` | Trừ CSKH (Biên tập chỉ video của mình, chưa lên YouTube) |
+| POST | `/api/yt/videos/:id/approve`, `/reject`, `/cancel` | Chủ hệ thống, Quản lý: duyệt thì tải lên YouTube ngay hoặc hẹn giờ |
 | POST, PATCH | `/api/satellite/channels[/:id]`, `/api/satellite/seed`, `/api/satellite/channels/:id/accounts`, `DELETE /api/satellite/items/:id`, `/posts/:id`, `/links/:id`, `/accounts/:id` | Chủ hệ thống, Quản lý (xóa kênh: Chủ hệ thống) |
 | POST, PATCH | `/api/satellite/channels/:id/items`, `/channels/:id/links`, `/items/:id[/posts]`, `/posts/:id`, `PATCH /accounts/:id` (người theo dõi) | Trừ CSKH |
 | POST | `/api/auth/login` | Công khai |

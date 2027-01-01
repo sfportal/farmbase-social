@@ -19,6 +19,8 @@ let reelFull = false;
 let fbSeq = 0;
 const hookHits = []; // webhook đi: máy chủ bên thứ ba giả nhận ở /hook-ok, /hook-fail (trả lỗi 500)
 const wakeHits = []; // Tự gọi Claude: máy chủ Anthropic giả nhận lời gọi routine
+const ytHits = []; // Google, YouTube giả
+let ytSeq = 0;
 const fakeGraph = createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x');
   if (u.pathname.startsWith('/v1/claude_code/routines/')) {
@@ -35,6 +37,47 @@ const fakeGraph = createServer(async (req, res) => {
     hookHits.push({ path: u.pathname, headers: req.headers, raw, body: JSON.parse(raw) });
     res.statusCode = u.pathname === '/hook-fail' ? 500 : 200;
     return res.end(u.pathname === '/hook-fail' ? 'loi' : '{"ok":true}');
+  }
+  // Google, YouTube giả: đăng nhập Google (đổi mã), kênh, tải video kiểu resumable, ảnh bìa, xóa video.
+  if (u.pathname === '/token' || u.pathname === '/revoke' || u.pathname.startsWith('/upload') || (u.pathname.startsWith('/youtube/v3/') && (req.headers.authorization || req.method !== 'GET'))) {
+    const chunksIn = [];
+    for await (const chunk of req) chunksIn.push(chunk);
+    const raw = Buffer.concat(chunksIn);
+    res.setHeader('content-type', 'application/json');
+    const bad = (code, reason, message) => { res.statusCode = code; return res.end(JSON.stringify({ error: { code, message, errors: [{ reason, message }] } })); };
+    if (u.pathname === '/token') {
+      const p = Object.fromEntries(new URLSearchParams(raw.toString()));
+      ytHits.push({ path: '/token', params: p });
+      if (p.client_secret !== 'google-bi-mat-thu') { res.statusCode = 401; return res.end('{"error":"invalid_client"}'); }
+      if (p.grant_type === 'authorization_code') {
+        if (p.code === 'ok' || p.code === 'noscope') return res.end(JSON.stringify({ access_token: 'yt-at', refresh_token: 'yt-rt', expires_in: 3599, scope: p.code === 'ok' ? 'https://www.googleapis.com/auth/youtube' : 'openid' }));
+        res.statusCode = 400; return res.end('{"error":"invalid_grant","error_description":"Bad Request"}');
+      }
+      if (p.refresh_token === 'yt-rt') return res.end(JSON.stringify({ access_token: 'yt-at', expires_in: 3599 }));
+      res.statusCode = 400; return res.end('{"error":"invalid_grant","error_description":"Token has been expired or revoked."}');
+    }
+    if (u.pathname === '/revoke') { ytHits.push({ path: '/revoke', params: Object.fromEntries(new URLSearchParams(raw.toString())) }); return res.end('{}'); }
+    if (u.pathname.startsWith('/upload-session/')) {
+      ytHits.push({ path: u.pathname, method: req.method, length: raw.length, contentLength: Number(req.headers['content-length']) });
+      return res.end(JSON.stringify({ id: `ytv${u.pathname.split('/').pop()}` }));
+    }
+    if (req.headers.authorization !== 'Bearer yt-at') return bad(401, 'authError', 'Invalid Credentials');
+    if (u.pathname === '/upload/youtube/v3/videos') {
+      const meta = JSON.parse(raw.toString() || '{}');
+      ytHits.push({ path: u.pathname, meta, size: Number(req.headers['x-upload-content-length']), type: req.headers['x-upload-content-type'] });
+      if (/QUOTA/.test(meta.snippet?.title || '')) return bad(403, 'quotaExceeded', 'The request cannot be completed because you have exceeded your quota.');
+      res.setHeader('location', `http://localhost:8791/upload-session/${++ytSeq}`);
+      return res.end('{}');
+    }
+    if (u.pathname === '/upload/youtube/v3/thumbnails/set') { ytHits.push({ path: u.pathname, videoId: u.searchParams.get('videoId'), length: raw.length }); return bad(403, 'forbidden', "The authenticated user doesn't have permissions to upload and set custom video thumbnails."); }
+    if (u.pathname === '/youtube/v3/videos' && req.method === 'DELETE') { ytHits.push({ path: 'delete', id: u.searchParams.get('id') }); res.statusCode = 204; return res.end(); }
+    if (u.pathname === '/youtube/v3/channels') return res.end(JSON.stringify({ items: [{ id: 'UCthu1', snippet: { title: 'FarmBase Thử', customUrl: '@farmbasethu', thumbnails: { default: { url: `${BASE}/icons/icon.svg` } } }, statistics: { subscriberCount: '1200', videoCount: '34', viewCount: '56000' }, contentDetails: { relatedPlaylists: { uploads: 'UUthu1' } } }] }));
+    if (u.pathname === '/youtube/v3/playlistItems') return res.end(JSON.stringify({ items: [{ contentDetails: { videoId: 'ytv1' } }, { contentDetails: { videoId: 'ytcu' } }] }));
+    if (u.pathname === '/youtube/v3/videos') {
+      return res.end(JSON.stringify({ items: u.searchParams.get('id').split(',').map((id) => ({ id, snippet: { title: `Video ${id}`, publishedAt: new Date().toISOString(), thumbnails: { medium: { url: `${BASE}/icons/icon.svg` } } },
+        statistics: { viewCount: '321', likeCount: '12', commentCount: '3' }, status: { privacyStatus: 'public' }, contentDetails: { duration: 'PT45S' } })) }));
+    }
+    return bad(404, 'notFound', 'không có');
   }
   graphHits.push(u.pathname + '?' + u.searchParams.toString());
   res.setHeader('content-type', 'application/json');
@@ -203,7 +246,7 @@ function sql(command) {
 
 // Làm sạch D1 cục bộ và thêm 2 Fanpage giả để thử phân quyền.
 // Chạy lại nhiều lần được: xóa cả dữ liệu do lần chạy trước tạo (giữ 11 đối thủ, mẫu quảng cáo có sẵn trong migration).
-sql("PRAGMA defer_foreign_keys = ON; DELETE FROM social_webhook_deliveries; DELETE FROM social_webhooks; DELETE FROM social_sat_clicks; DELETE FROM social_sat_links; DELETE FROM social_sat_posts; DELETE FROM social_sat_items; DELETE FROM social_sat_accounts; DELETE FROM social_sat_channels; DELETE FROM social_design_request_files; DELETE FROM social_design_requests; DELETE FROM social_media; DELETE FROM social_videos; DELETE FROM social_competitor_items WHERE source != 'manual' OR created_by IS NOT NULL OR competitor_id IN (SELECT id FROM social_competitors WHERE created_by IS NOT NULL); DELETE FROM social_competitors WHERE created_by IS NOT NULL; UPDATE social_competitors SET last_fetch_at = NULL, last_error = NULL, feed_url = NULL, feed_type = NULL; DELETE FROM social_design_files; DELETE FROM social_design_jobs; DELETE FROM social_ai_jobs; DELETE FROM social_oauth_tokens; DELETE FROM social_oauth_codes; DELETE FROM social_oauth_clients; DELETE FROM social_api_keys; DELETE FROM social_topic_suggestions; DELETE FROM social_plans; DELETE FROM social_knowledge; UPDATE social_content SET topic_id = NULL; DELETE FROM social_topics; DELETE FROM social_sources; DELETE FROM social_messages; DELETE FROM social_conversations; DELETE FROM social_settings; DELETE FROM social_content; DELETE FROM social_sessions; DELETE FROM social_user_pages; DELETE FROM social_oauth_states; DELETE FROM social_audit_log; DELETE FROM social_pages; DELETE FROM social_users;");
+sql("PRAGMA defer_foreign_keys = ON; DELETE FROM social_yt_videos; DELETE FROM social_yt_channels; DELETE FROM social_webhook_deliveries; DELETE FROM social_webhooks; DELETE FROM social_sat_clicks; DELETE FROM social_sat_links; DELETE FROM social_sat_posts; DELETE FROM social_sat_items; DELETE FROM social_sat_accounts; DELETE FROM social_sat_channels; DELETE FROM social_design_request_files; DELETE FROM social_design_requests; DELETE FROM social_media; DELETE FROM social_videos; DELETE FROM social_competitor_items WHERE source != 'manual' OR created_by IS NOT NULL OR competitor_id IN (SELECT id FROM social_competitors WHERE created_by IS NOT NULL); DELETE FROM social_competitors WHERE created_by IS NOT NULL; UPDATE social_competitors SET last_fetch_at = NULL, last_error = NULL, feed_url = NULL, feed_type = NULL; DELETE FROM social_design_files; DELETE FROM social_design_jobs; DELETE FROM social_ai_jobs; DELETE FROM social_oauth_tokens; DELETE FROM social_oauth_codes; DELETE FROM social_oauth_clients; DELETE FROM social_api_keys; DELETE FROM social_topic_suggestions; DELETE FROM social_plans; DELETE FROM social_knowledge; UPDATE social_content SET topic_id = NULL; DELETE FROM social_topics; DELETE FROM social_sources; DELETE FROM social_messages; DELETE FROM social_conversations; DELETE FROM social_settings; DELETE FROM social_content; DELETE FROM social_sessions; DELETE FROM social_user_pages; DELETE FROM social_oauth_states; DELETE FROM social_audit_log; DELETE FROM social_pages; DELETE FROM social_users;");
 const KEY = 'khoa-thu-nghiem-chi-dung-tren-may';
 const encA = await encryptSecret('ma-trang-111', KEY);
 const encB = await encryptSecret('ma-trang-222', KEY);
@@ -671,6 +714,135 @@ assert.ok(r.data.clips.every((c) => c.likes === 45 && c.views === 1500), JSON.st
 assert.deepEqual([r.data.groups.length[0].label, r.data.groups.length[0].clips, r.data.groups.hour.reduce((a, g) => a + g.clips, 0)], ['16 đến 30 giây', 3, 3]);
 step('báo cáo từng video: đủ chỉ số, lùi khi Facebook bỏ chỉ số, lưu theo ngày, lịch chạy sáng, đúng quyền');
 step('Trang cộng đồng: cảnh báo, nhãn AI, vị trí theo tỉnh, nhóm khách bắt buộc, báo cáo theo nhóm, đúng quyền');
+// ---------- Kênh YouTube ----------
+{
+  // Kết nối kênh: chỉ Chủ hệ thống, Google trả mã cấp quyền, lưu mã làm mới đã mã hóa
+  r = await viewer.req('/api/yt/connect', { redirect: 'manual' });
+  assert.equal(r.status, 403);
+  r = await owner.req('/api/yt/connect', { redirect: 'manual' });
+  assert.equal(r.status, 302);
+  const gurl = new URL(r.headers.get('location'));
+  assert.equal(gurl.searchParams.get('access_type'), 'offline');
+  assert.equal(gurl.searchParams.get('scope'), 'https://www.googleapis.com/auth/youtube');
+  assert.equal(gurl.searchParams.get('redirect_uri'), `${BASE}/api/yt/callback`);
+  const st1 = gurl.searchParams.get('state');
+  assert.match(st1, /^yt\./);
+  r = await owner.req(`/api/yt/callback?state=${encodeURIComponent(st1)}&code=noscope`, { redirect: 'manual' });
+  assert.match(r.headers.get('location'), /loi=thieu-quyen/, 'thiếu quyền YouTube thì báo');
+  r = await owner.req(`/api/yt/callback?state=${encodeURIComponent(st1)}&code=ok`, { redirect: 'manual' });
+  assert.match(r.headers.get('location'), /loi=het-han/, 'mã state dùng một lần');
+  r = await owner.req('/api/yt/connect', { redirect: 'manual' });
+  const st2 = new URL(r.headers.get('location')).searchParams.get('state');
+  r = await owner.req(`/api/yt/callback?state=${encodeURIComponent(st2)}&code=ok`, { redirect: 'manual' });
+  assert.match(r.headers.get('location'), /#\/youtube\?ket-noi=FarmBase/, r.headers.get('location'));
+  r = await owner.req('/api/yt/channels');
+  assert.equal(r.data.channels.length, 1);
+  assert.deepEqual([r.data.channels[0].id, r.data.channels[0].subscriber_count, r.data.channels[0].page_id], ['UCthu1', 1200, null]);
+  assert.ok(!('refresh_token_enc' in r.data.channels[0]), 'không trả mã ra giao diện');
+  r = await viewer.req('/api/yt/channels');
+  assert.equal(r.data.channels.length, 0, 'kênh chưa gắn Fanpage: nhân viên không thấy');
+  r = await agent.req('/api/yt/channels');
+  assert.ok([401, 403].includes(r.status), 'Chăm sóc khách hàng không dùng mục YouTube');
+  // Gắn kênh với Fanpage B: Biên tập của Trang B thấy kênh, soạn video
+  r = await viewer.req('/api/yt/channels/UCthu1', { method: 'PATCH', body: { page_id: '222' } });
+  assert.equal(r.status, 403, 'chỉ Chủ hệ thống gắn Fanpage');
+  r = await owner.req('/api/yt/channels/UCthu1', { method: 'PATCH', body: { page_id: '222' } });
+  assert.equal(r.status, 200);
+  r = await viewer.req('/api/yt/channels');
+  assert.equal(r.data.channels.length, 1);
+  assert.equal(r.data.can_approve, false);
+  const vB = (await (await fetch(`${BASE}/api/media?name=clip-yt.mp4&page_id=222`, { method: 'POST', headers: { cookie: viewer.cookie, origin: BASE, 'content-type': 'video/mp4' }, body: Buffer.alloc(4096, 7) })).json()).media;
+  const thumbB = (await (await fetch(`${BASE}/api/media?name=bia.png&page_id=222`, { method: 'POST', headers: { cookie: viewer.cookie, origin: BASE, 'content-type': 'image/png' }, body: png })).json()).media;
+  r = await viewer.req('/api/yt/videos', { method: 'POST', body: { channel_id: 'UCthu1', media_id: vid.id, title: 'x', action: 'submit' } });
+  assert.equal(r.status, 400, 'video chưa gắn Trang: Biên tập không dùng được');
+  r = await viewer.req('/api/yt/videos', { method: 'POST', body: { channel_id: 'UCthu1', media_id: vB.id, title: 'Có <b>', action: 'submit' } });
+  assert.equal(r.data.code, 'bad_title');
+  r = await viewer.req('/api/yt/videos', { method: 'POST', body: { channel_id: 'UCthu1', media_id: thumbB.id, title: 'Ảnh', action: 'submit' } });
+  assert.equal(r.status, 400, 'phải là video');
+  r = await viewer.req('/api/yt/videos', { method: 'POST', body: { channel_id: 'UCthu1', media_id: vB.id, title: 'Hẹn riêng tư', privacy: 'private', scheduled_at: nowS() + 7200 } });
+  assert.equal(r.data.code, 'bad_privacy');
+  r = await viewer.req('/api/yt/videos', { method: 'POST', body: { channel_id: 'UCthu1', media_id: vB.id, title: 'Sớm quá', scheduled_at: nowS() + 60 } });
+  assert.equal(r.data.code, 'bad_time');
+  r = await viewer.req('/api/yt/videos', { method: 'POST', body: { channel_id: 'UCthu1', media_id: vB.id, thumb_media_id: thumbB.id, title: '  Mã số vùng trồng   là gì? ', description: 'Hotline BVI 0944 374 068', tags: '#sầu riêng, mã số vùng trồng, Sầu riêng', ai_label: true, category_id: '27', action: 'submit' } });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  const yv1 = r.data.item;
+  assert.deepEqual([yv1.status, yv1.title, yv1.tags, yv1.ai_label], ['pending', 'Mã số vùng trồng là gì?', ['sầu riêng', 'mã số vùng trồng'], true]);
+  r = await viewer.req(`/api/yt/videos/${yv1.id}/approve`, { method: 'POST' });
+  assert.equal(r.status, 403, 'Biên tập không duyệt được');
+  // Chủ hệ thống duyệt: tải file từ Kho sang YouTube, ảnh bìa lỗi chỉ cảnh báo
+  ytHits.length = 0;
+  r = await owner.req(`/api/yt/videos/${yv1.id}/approve`, { method: 'POST', body: {} });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.item.status, 'published', JSON.stringify(r.data.item));
+  assert.match(r.data.item.url, /watch\?v=ytv\d+/);
+  assert.match(r.data.item.warning || '', /ảnh bìa/);
+  const ins = ytHits.find((h) => h.path === '/upload/youtube/v3/videos');
+  assert.deepEqual([ins.meta.status.privacyStatus, ins.meta.status.containsSyntheticMedia, ins.meta.status.selfDeclaredMadeForKids, ins.meta.snippet.categoryId, ins.size, ins.type], ['public', true, false, '27', 4096, 'video/mp4']);
+  const put = ytHits.find((h) => h.path.startsWith('/upload-session/'));
+  assert.deepEqual([put.method, put.length, put.contentLength], ['PUT', 4096, 4096], 'gửi đủ file, có Content-Length');
+  r = await owner.req(`/api/yt/videos/${yv1.id}/approve`, { method: 'POST', body: {} });
+  assert.equal(r.status, 409, 'không đăng hai lần');
+  r = await viewer.req(`/api/yt/videos/${yv1.id}`, { method: 'PATCH', body: { title: 'Đổi' } });
+  assert.equal(r.status, 409, 'đã lên YouTube thì khóa');
+  // Hẹn giờ: gửi riêng tư kèm publishAt, hủy thì xóa bản trên YouTube và về nháp
+  const at = nowS() + 3 * 3600;
+  r = await owner.req('/api/yt/videos', { method: 'POST', body: { channel_id: 'UCthu1', media_id: vB.id, title: 'Hẹn giờ', scheduled_at: at, action: 'submit' } });
+  const yv2 = r.data.item;
+  ytHits.length = 0;
+  r = await owner.req(`/api/yt/videos/${yv2.id}/approve`, { method: 'POST', body: { scheduled_at: at + 600 } });
+  assert.equal(r.data.item.status, 'scheduled');
+  const ins2 = ytHits.find((h) => h.path === '/upload/youtube/v3/videos');
+  assert.deepEqual([ins2.meta.status.privacyStatus, ins2.meta.status.publishAt], ['private', new Date((at + 600) * 1000).toISOString()]);
+  const ytId2 = r.data.item.yt_video_id;
+  r = await viewer.req(`/api/yt/videos/${yv2.id}/cancel`, { method: 'POST' });
+  assert.equal(r.status, 403);
+  r = await owner.req(`/api/yt/videos/${yv2.id}/cancel`, { method: 'POST' });
+  assert.equal(r.data.item.status, 'draft');
+  assert.ok(ytHits.some((h) => h.path === 'delete' && h.id === ytId2));
+  // Hết hạn mức YouTube: video chuyển lỗi, có lý do dễ hiểu; sửa rồi duyệt lại được
+  r = await owner.req('/api/yt/videos', { method: 'POST', body: { channel_id: 'UCthu1', media_id: vB.id, title: 'Thử QUOTA', action: 'submit' } });
+  const yv3 = r.data.item;
+  r = await owner.req(`/api/yt/videos/${yv3.id}/approve`, { method: 'POST' });
+  assert.equal(r.data.item.status, 'failed');
+  assert.match(r.data.item.last_error, /hạn mức/);
+  r = await owner.req(`/api/yt/videos/${yv3.id}`, { method: 'PATCH', body: { title: 'Thử lại' } });
+  assert.equal(r.data.item.status, 'draft');
+  // Từ chối, sửa, xóa của Biên tập
+  r = await viewer.req('/api/yt/videos', { method: 'POST', body: { channel_id: 'UCthu1', media_id: vB.id, title: 'Cần sửa', action: 'submit' } });
+  const yv4 = r.data.item;
+  r = await owner.req(`/api/yt/videos/${yv4.id}/reject`, { method: 'POST', body: { reason: 'Thêm hotline' } });
+  assert.deepEqual([r.data.item.status, r.data.item.reject_reason], ['rejected', 'Thêm hotline']);
+  r = await viewer.req(`/api/yt/videos/${yv4.id}/submit`, { method: 'POST' });
+  assert.equal(r.data.item.status, 'pending');
+  r = await viewer.req('/api/yt/videos?status=pending');
+  assert.deepEqual(r.data.items.map((x) => x.id), [yv4.id]);
+  // Số liệu kênh và video, video gần đây trên kênh
+  r = await owner.req('/api/yt/channels/UCthu1/refresh', { method: 'POST' });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.videos_updated, 1);
+  r = await owner.req('/api/yt/videos?status=published');
+  assert.equal(r.data.items.find((x) => x.id === yv1.id).views, 321);
+  r = await viewer.req('/api/yt/channels/UCthu1/recent');
+  assert.deepEqual(r.data.items.map((x) => x.id), ['ytv1', 'ytcu']);
+  r = await owner.req('/api/audit?group=bai-dang');
+  assert.ok(r.data.entries ? r.data.entries.some((e) => e.action === 'yt_video_published') : JSON.stringify(r.data).includes('yt_video_published'), 'ghi nhật ký');
+  // Ngắt kênh: thu hồi mã ở Google, không đăng tiếp được
+  r = await viewer.req('/api/yt/channels/UCthu1/disconnect', { method: 'POST' });
+  assert.equal(r.status, 403);
+  r = await owner.req('/api/yt/channels/UCthu1/disconnect', { method: 'POST' });
+  assert.equal(r.status, 200);
+  assert.ok(ytHits.some((h) => h.path === '/revoke' && h.params.token === 'yt-rt'));
+  r = await viewer.req('/api/yt/channels');
+  assert.equal(r.data.channels.length, 0);
+  r = await owner.req(`/api/yt/videos/${yv4.id}/approve`, { method: 'POST' });
+  assert.equal(r.status, 404);
+  // Kết nối lại cho phần chụp giao diện
+  r = await owner.req('/api/yt/connect', { redirect: 'manual' });
+  await owner.req(`/api/yt/callback?state=${encodeURIComponent(new URL(r.headers.get('location')).searchParams.get('state'))}&code=ok`, { redirect: 'manual' });
+  r = await owner.req('/api/yt/channels');
+  assert.equal(r.data.channels[0].page_id, '222', 'kết nối lại giữ Fanpage đã gắn');
+  step('kênh YouTube: kết nối Google, gắn Fanpage để phân quyền, soạn, duyệt, tải file, hẹn giờ, hủy, hạn mức, số liệu, ngắt');
+}
 // Mã Trang hỏng: bài chuyển sang lỗi, có lý do
 const badEnc = await encryptSecret('ma-sai', KEY);
 sql(`INSERT INTO social_pages (id, name, status, access_token_enc, connected_at, updated_at) VALUES ('333','Fanpage Lỗi','active','${badEnc}',0,0);`);
@@ -2618,6 +2790,24 @@ for (const [label, viewport] of [['may-tinh', { width: 1366, height: 860 }], ['d
     await page.waitForSelector('.m2pres #m2p-board');
     await page.screenshot({ path: `test-output/${label}-video-thanh-prompt.png`, fullPage: true });
   }
+  await page.goto(`${BASE}/#/youtube`);
+  await page.waitForSelector('#ytlist .ytv');
+  const ovyt = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  assert.ok(ovyt <= 1, `${label} kênh YouTube: tràn ngang ${ovyt}px`);
+  await page.screenshot({ path: `test-output/${label}-youtube.png`, fullPage: true });
+  await page.click('#ytnew');
+  await page.waitForSelector('.modal #ytf');
+  await page.fill('#ytt', 'Mã số vùng trồng sầu riêng là gì?');
+  await page.click('#ytmp');
+  await page.waitForSelector('.modal [data-pk]');
+  await page.click('.modal [data-pk]');
+  await page.waitForFunction(() => /MB|KB|clip/i.test(document.querySelector('#ytmv')?.textContent || ''));
+  await page.screenshot({ path: `test-output/${label}-youtube-soan.png` });
+  await page.keyboard.press('Escape');
+  await page.click('[data-ytrecent]');
+  await page.waitForSelector('#ytrbox .ytv');
+  await page.screenshot({ path: `test-output/${label}-youtube-video-kenh.png` });
+  await page.keyboard.press('Escape');
   await page.goto(`${BASE}/#/kho-media`);
   await page.waitForSelector('.mcard');
   const ovmk = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);

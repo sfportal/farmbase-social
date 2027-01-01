@@ -29,6 +29,7 @@ import { runClipStats } from './lib/clip-stats.js';
 import * as webhooks from './routes/webhooks.js';
 import * as oauth from './routes/oauth.js';
 import * as aiSettings from './routes/ai-settings.js';
+import * as yt from './routes/youtube.js';
 import { bgCtx, wakeSoon } from './lib/ai-wake.js';
 
 // [method, mẫu đường dẫn, hàm, tùy chọn]
@@ -241,6 +242,23 @@ const ROUTES = [
   ['GET', '/api/prompt/from-media', m2p.mediaToPromptInfo],
   ['POST', '/api/prompt/from-media', m2p.mediaToPrompt],
   ['POST', '/api/prompt/extra', m2p.savePromptExtra],
+  // Kênh YouTube: kết nối bằng đăng nhập Google, soạn, duyệt rồi tải video từ Kho lên kênh.
+  ['GET', '/api/yt/status', yt.ytStatus],
+  ['GET', '/api/yt/channels', yt.listChannels],
+  ['PATCH', '/api/yt/channels/:id', yt.updateChannel],
+  ['POST', '/api/yt/channels/:id/refresh', yt.refreshChannel],
+  ['POST', '/api/yt/channels/:id/disconnect', yt.disconnectChannel],
+  ['GET', '/api/yt/channels/:id/recent', yt.recentVideos],
+  ['GET', '/api/yt/videos', yt.listVideos],
+  ['POST', '/api/yt/videos', yt.createVideo],
+  ['PATCH', '/api/yt/videos/:id', yt.updateVideo],
+  ['DELETE', '/api/yt/videos/:id', yt.deleteVideo],
+  ['POST', '/api/yt/videos/:id/submit', yt.submitVideo],
+  ['POST', '/api/yt/videos/:id/approve', yt.approveVideo],
+  ['POST', '/api/yt/videos/:id/reject', yt.rejectVideo],
+  ['POST', '/api/yt/videos/:id/cancel', yt.cancelVideo],
+  ['GET', '/api/yt/connect', yt.ytConnect, { nav: true }],
+  ['GET', '/api/yt/callback', yt.ytCallback, { nav: true }],
   ['GET', '/api/fb/connect', fb.fbConnect, { nav: true }],
   ['GET', '/api/fb/callback', fb.fbCallback, { nav: true }],
 ];
