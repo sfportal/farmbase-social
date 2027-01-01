@@ -65,6 +65,8 @@ Trong app "FarmBase Social" (ID 1683859133415974):
 7. Chép **Client ID** vào biến thường `GOOGLE_CLIENT_ID` (Worker → Settings → Variables, loại Text) và **Client secret** vào biến bí mật `GOOGLE_CLIENT_SECRET`.
 8. Trong hệ thống: **Kênh YouTube → Kết nối kênh YouTube**, đăng nhập Google, chọn kênh (kể cả kênh thương hiệu). Mỗi lần kết nối thêm một kênh. Sau đó chọn Fanpage gắn với kênh để nhân viên của Trang đó soạn video.
 
+Chế độ riêng tư bắt buộc: từ 2020, video tải qua API từ dự án chưa qua đợt kiểm tra tuân thủ (audit) của YouTube bị khóa ở chế độ riêng tư. Theo lịch sử thay đổi của YouTube Data API, hạn chế này đã được bỏ. Nên đăng thử một video ở chế độ "Không công khai" trước. Nếu YouTube Studio báo video bị khóa riêng tư, Chủ hệ thống gửi biểu mẫu "YouTube API Services - Audit and Quota Extension" trong Google Cloud để được gỡ (cũng là nơi xin tăng hạn mức).
+
 Hạn mức: mỗi dự án Google có 10.000 đơn vị mỗi ngày (tính lại lúc 14h00 giờ Việt Nam). Mỗi video tải lên tốn khoảng 100 đến 1.600 đơn vị tùy thời điểm Google tính, đọc số liệu tốn 1 đến 3 đơn vị. Muốn đăng nhiều hơn thì xin tăng hạn mức trong Google Cloud.
 
 ## 5. Dùng lần đầu
