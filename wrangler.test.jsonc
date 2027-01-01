@@ -29,6 +29,10 @@
     "FB_GRAPH_BASE": "http://localhost:8791",
     "AI_WAKE_BASE": "http://localhost:8791",
     "YOUTUBE_API_KEY": "khoa-thu",
-    "YOUTUBE_API_BASE": "http://localhost:8791"
+    "YOUTUBE_API_BASE": "http://localhost:8791",
+    "GOOGLE_CLIENT_ID": "google-client-thu.apps.googleusercontent.com",
+    "GOOGLE_CLIENT_SECRET": "google-bi-mat-thu",
+    "GOOGLE_OAUTH_BASE": "http://localhost:8791",
+    "GOOGLE_AUTH_URL": "http://localhost:8791/o/oauth2/v2/auth"
   }
 }

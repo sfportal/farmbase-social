@@ -148,6 +148,7 @@ const I = {
   ai: '<path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8zM5 3l.6 1.4L7 5l-1.4.6L5 7l-.6-1.4L3 5l1.4-.6z"/>',
   post: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 13h6M7 16h10"/>',
   menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+  yt: '<path d="M2.5 8.2A3 3 0 0 1 5 5.8C7 5.5 9.5 5.4 12 5.4s5 .1 7 .4a3 3 0 0 1 2.5 2.4c.3 1.2.4 2.5.4 3.8s-.1 2.6-.4 3.8a3 3 0 0 1-2.5 2.4c-2 .3-4.5.4-7 .4s-5-.1-7-.4a3 3 0 0 1-2.5-2.4C2.2 14.6 2.1 13.3 2.1 12s.1-2.6.4-3.8z"/><path d="m10 9 5 3-5 3z"/>',
   play: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="m10 9 5 3-5 3z"/>',
   spy: '<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.4-4.4M8 11h6M11 8v6"/>',
   sat: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><circle cx="12" cy="12" r="8" stroke-dasharray="3 3"/>',
@@ -164,7 +165,7 @@ function navItems() {
     { r: 'tong-quan', label: 'Tổng quan', ic: 'home', sec: '' },
     { r: 'hop-thu', label: 'Hộp thư', ic: 'inbox', sec: '' },
     { r: 'lich-dang', label: 'Lịch đăng', ic: 'cal', sec: '' },
-    ...(staff ? [{ r: 'tro-ly', label: 'Trợ lý AI', ic: 'ai', sec: 'Nội dung' }, { r: 'chu-de', label: 'Chủ đề nội dung', ic: 'topic', sec: 'Nội dung' }, { r: 'kho-media', label: 'Kho ảnh, video', ic: 'media', sec: 'Nội dung' }, { r: 'nguon-noi-dung', label: 'Nguồn nội dung', ic: 'src', sec: 'Nội dung' }, { r: 'video-tham-khao', label: 'Video tham khảo', ic: 'play', sec: 'Nội dung' }] : []),
+    ...(staff ? [{ r: 'tro-ly', label: 'Trợ lý AI', ic: 'ai', sec: 'Nội dung' }, { r: 'chu-de', label: 'Chủ đề nội dung', ic: 'topic', sec: 'Nội dung' }, { r: 'kho-media', label: 'Kho ảnh, video', ic: 'media', sec: 'Nội dung' }, { r: 'nguon-noi-dung', label: 'Nguồn nội dung', ic: 'src', sec: 'Nội dung' }, { r: 'video-tham-khao', label: 'Video tham khảo', ic: 'play', sec: 'Nội dung' }, { r: 'youtube', label: 'Kênh YouTube', ic: 'yt', sec: 'Nội dung' }] : []),
     { r: 'thu-vien-prompt', href: '/prompt/', label: 'Thư viện prompt', ic: 'lib', sec: 'Nội dung' },
     ...(staff ? [{ r: 'anh-thanh-prompt', label: 'Ảnh, video thành prompt', ic: 'media', sec: 'Nội dung' }] : []),
     ...(me.design_req?.on ? [{ r: 'yeu-cau-thiet-ke', label: 'Yêu cầu thiết kế', ic: 'ai', sec: 'Nội dung' }] : []),
@@ -2832,12 +2833,13 @@ const ACTIONS = {
   design_requested: 'Gửi bài cho Cowork thiết kế', design_revise: 'Yêu cầu Cowork sửa hình', design_more: 'Yêu cầu Cowork thêm phương án', design_used: 'Gắn hình Cowork vào bài', design_cancelled: 'Hủy việc thiết kế', plan_regenerated: 'Lập lại kế hoạch tuần', ai_revised: 'AI viết lại theo góp ý',
   design_req_sent: 'Gửi yêu cầu thiết kế cho Cowork', design_req_revise: 'Yêu cầu Cowork sửa thiết kế', design_req_cancelled: 'Hủy yêu cầu thiết kế', cowork_req_claimed: 'Cowork nhận yêu cầu thiết kế', cowork_req_uploaded: 'Cowork tải kết quả yêu cầu', cowork_req_delivered: 'Cowork giao yêu cầu thiết kế', cowork_req_released: 'Cowork trả yêu cầu thiết kế',
   claude_connected: 'Cho phép Claude kết nối', claude_disconnected: 'Ngắt kết nối Claude', claude_oauth_settings: 'Bật, tắt kết nối Claude', ai_route_settings: 'Đổi thiết lập AI (khóa API hay Claude)', ai_job_api: 'Chạy việc AI bằng khóa API', ai_job_cancelled: 'Hủy việc AI giao Claude', ai_wake_settings: 'Đổi thiết lập Tự gọi Claude', ai_wake_test: 'Gọi thử Claude', ai_job_done: 'Claude trả kết quả việc AI',
+  yt_channel_connected: 'Kết nối kênh YouTube', yt_connect_failed: 'Kết nối kênh YouTube lỗi', yt_channel_updated: 'Gắn kênh YouTube với Fanpage', yt_channel_disconnected: 'Ngắt kênh YouTube', yt_video_created: 'Soạn video YouTube nháp', yt_video_updated: 'Sửa video YouTube', yt_video_submitted: 'Gửi duyệt video YouTube', yt_video_rejected: 'Từ chối video YouTube', yt_video_published: 'Đăng video lên YouTube', yt_video_scheduled: 'Hẹn giờ video YouTube', yt_video_failed: 'Đăng video YouTube lỗi', yt_video_cancelled: 'Hủy hẹn giờ video YouTube', yt_video_deleted: 'Xóa video YouTube nháp',
   pages_connected: 'Kết nối Fanpage', pages_connect_failed: 'Kết nối Fanpage lỗi', page_disconnected: 'Ngắt Fanpage',
 };
 
 const audState = { user: '', group: '', from: '', to: '', q: '', failed: false };
 const AUD_GROUPS = [['', 'Tất cả thao tác'], ['dang-nhap', 'Đăng nhập, mật khẩu'], ['bai-dang', 'Bài đăng'], ['tin-nhan', 'Tin nhắn, bình luận'], ['chu-de-ai', 'Chủ đề, trợ lý AI'], ['kho-media', 'Kho ảnh, video'], ['nghien-cuu', 'Nguồn, đối thủ, video'], ['quan-tri', 'Nhân viên, Fanpage']];
-const AUD_BAD = new Set(['login_failed', 'account_locked', 'post_publish_failed', 'pages_connect_failed']);
+const AUD_BAD = new Set(['login_failed', 'account_locked', 'post_publish_failed', 'pages_connect_failed', 'yt_video_failed', 'yt_connect_failed']);
 // Rút gọn thông tin trình duyệt thành "Máy, trình duyệt" dễ đọc.
 function shortUA(ua) {
   if (!ua) return '';
@@ -4169,6 +4171,241 @@ async function pickMedia(pageId, onPick) {
   });
 }
 
+// ---------- Kênh YouTube: kết nối kênh, soạn, duyệt, đăng video từ Kho ----------
+const YT_CLS = { draft: 'off', pending: 'warn', rejected: 'err', uploading: 'warn', scheduled: '', published: 'ok', failed: 'err' };
+const YT_PRIV = { public: 'Công khai', unlisted: 'Không công khai (ai có link mới xem)', private: 'Riêng tư' };
+const ytState = { status: '', channel: '' };
+
+async function viewYoutube(q) {
+  const owner = me.role === 'owner';
+  layout('youtube', 'Kênh YouTube', 'Kết nối kênh, soạn và duyệt video, đăng ngay hoặc hẹn giờ lên YouTube', '<div class="muted">Đang tải…</div>',
+    `${owner ? '<a class="btn ghost" href="/api/yt/connect">Kết nối kênh YouTube</a>' : ''}<button class="btn" id="ytnew" disabled>Tạo video YouTube</button>`);
+  let notice = '';
+  if (q.get('ket-noi') !== null) notice = `<div class="alert ok">Đã kết nối kênh ${esc(q.get('ket-noi'))}. Chủ hệ thống gắn kênh với một Fanpage để giao cho nhân viên của Trang đó.</div>`;
+  const ERR = {
+    'chua-cau-hinh': 'Chưa cài đặt khóa Google trên Cloudflare (GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET). Xem hướng dẫn trong docs/CAI-DAT.md.',
+    huy: 'Quý khách đã hủy đăng nhập Google.', 'het-han': 'Phiên kết nối đã hết hạn, vui lòng bấm "Kết nối kênh YouTube" lại.',
+    'thieu-quyen': 'Quý khách chưa đánh dấu quyền quản lý YouTube ở màn hình Google. Vui lòng kết nối lại và đánh dấu đủ quyền.',
+    'khong-co-ma': 'Google không cấp quyền dùng lâu dài. Vui lòng kết nối lại.', 'chua-co-kenh': 'Tài khoản Google vừa chọn chưa có kênh YouTube. Vui lòng chọn đúng tài khoản hoặc kênh thương hiệu.',
+    google: `Google báo lỗi: ${q.get('chi-tiet') || ''}`,
+  };
+  if (q.get('loi')) notice = `<div class="alert ${q.get('loi') === 'huy' ? 'warn' : 'err'}">${esc(ERR[q.get('loi')] || 'Kết nối không thành công')}</div>`;
+  const [d, st, pages] = await Promise.all([api('/api/yt/channels'), owner ? api('/api/yt/status') : null, owner ? api('/api/pages').then((x) => x.pages) : []]);
+  const setup = st && (!st.has_client_id || !st.has_secret || !st.has_token_key)
+    ? `<div class="alert warn">Cần cài đặt trước khi kết nối: ${!st.has_client_id ? '<code>GOOGLE_CLIENT_ID</code> ' : ''}${!st.has_secret ? '<code>GOOGLE_CLIENT_SECRET</code> ' : ''}${!st.has_token_key ? '<code>TOKEN_KEY</code>' : ''}. Địa chỉ chuyển hướng cần khai báo trong Google Cloud: <code>${esc(st.redirect_uri)}</code></div>` : '';
+  const chRow = (c) => {
+    const [label, cls] = STATUS[c.status] || [c.status, 'off'];
+    return `<div class="list-item">
+      ${c.thumbnail_url ? `<img class="avatar" src="${esc(c.thumbnail_url)}" alt="" referrerpolicy="no-referrer">` : '<div class="avatar"></div>'}
+      <div class="grow"><div class="ellipsis"><b>${esc(c.title)}</b> ${c.handle ? `<span class="muted small">${esc(c.handle)}</span> ` : ''}<span class="badge ${cls}">${label}</span>${c.pending_count ? ` <span class="badge warn">${c.pending_count} chờ duyệt</span>` : ''}</div>
+        <div class="muted small">${fmtNum(c.subscriber_count)} người đăng ký · ${fmtNum(c.video_count)} video · ${fmtNum(c.view_count)} lượt xem</div>
+        <div class="muted small">${owner ? `<label class="sr-only" for="ytp-${esc(c.id)}">Fanpage gắn với kênh</label><select class="ytpage" id="ytp-${esc(c.id)}" data-ytpage="${esc(c.id)}"><option value="">Chưa gắn Fanpage (chỉ Chủ hệ thống thấy)</option>${pages.map((p) => `<option value="${esc(p.id)}" ${p.id === c.page_id ? 'selected' : ''}>Giao theo Fanpage: ${esc(p.name)}</option>`).join('')}</select>` : c.page_name ? `Giao theo Fanpage ${esc(c.page_name)}` : ''}</div>
+        <div class="muted small">Cập nhật: ${fmtTime(c.stats_at)}${c.last_error ? ` · <span class="err-text">${esc(c.last_error)}</span>` : ''}</div></div>
+      <div class="row"><button class="btn ghost sm" data-ytrecent="${esc(c.id)}" data-name="${esc(c.title)}">Video trên kênh</button>${d.can_approve ? `<button class="btn ghost sm" data-ytref="${esc(c.id)}">Cập nhật số liệu</button>` : ''}
+        ${owner ? `${c.status === 'error' ? '<a class="btn sm" href="/api/yt/connect">Kết nối lại</a>' : ''}<button class="btn danger sm" data-ytdisc="${esc(c.id)}" data-name="${esc(c.title)}">Ngắt</button>` : ''}</div></div>`;
+  };
+  const empty = owner ? 'Chưa có kênh nào. Bấm "Kết nối kênh YouTube", đăng nhập Google và chọn kênh (kể cả kênh thương hiệu) Quý khách quản lý.' : 'Chưa có kênh YouTube nào được giao cho Quý khách. Kênh được giao theo Fanpage, vui lòng liên hệ Chủ hệ thống.';
+  document.getElementById('view').innerHTML = `${notice}${setup}<div class="card"><h2>Kênh đã kết nối</h2>${d.channels.map(chRow).join('') || `<p class="muted" style="margin:0">${empty}</p>`}</div>
+    ${d.channels.length ? `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Video đăng từ hệ thống</h2>
+      ${d.channels.length > 1 ? `<label class="sr-only" for="ytch">Lọc theo kênh</label><select id="ytch"><option value="">Mọi kênh</option>${d.channels.map((c) => `<option value="${esc(c.id)}" ${ytState.channel === c.id ? 'selected' : ''}>${esc(c.title)}</option>`).join('')}</select>` : ''}</div>
+      <div class="chips" style="margin-top:10px" role="group" aria-label="Lọc theo trạng thái">${[['', 'Tất cả'], ['pending', 'Chờ duyệt'], ['draft', 'Nháp'], ['scheduled', 'Đã hẹn giờ'], ['published', 'Đã đăng'], ['failed', 'Lỗi'], ['rejected', 'Bị từ chối']].map(([k, l]) => `<button class="chip ${ytState.status === k ? 'on' : ''}" data-ytst="${k}">${l}</button>`).join('')}</div>
+      <div id="ytlist" class="muted">Đang tải…</div></div>
+      <p class="muted small">Video dọc 9:16, dài tối đa 3 phút YouTube tự xếp vào Shorts. Mỗi video tải lên tốn khoảng 100 đến 1.600 đơn vị trong hạn mức 10.000 đơn vị mỗi ngày của YouTube API.</p>` : ''}`;
+  const btnNew = document.getElementById('ytnew');
+  btnNew.disabled = !d.channels.some((c) => c.status === 'active');
+  btnNew.onclick = () => openYtForm(d, null, () => loadYtList(d));
+  document.querySelectorAll('[data-ytpage]').forEach((s) => (s.onchange = async () => {
+    try { await api(`/api/yt/channels/${encodeURIComponent(s.dataset.ytpage)}`, { method: 'PATCH', body: { page_id: s.value || null } }); toast('Đã lưu Fanpage gắn với kênh'); } catch (e) { toast(e.message); }
+  }));
+  document.querySelectorAll('[data-ytref]').forEach((b) => (b.onclick = async () => {
+    b.disabled = true;
+    try { const r = await api(`/api/yt/channels/${encodeURIComponent(b.dataset.ytref)}/refresh`, { method: 'POST' }); toast(`Đã cập nhật số liệu kênh và ${r.videos_updated} video`); viewYoutube(new URLSearchParams()); } catch (e) { toast(e.message); b.disabled = false; }
+  }));
+  document.querySelectorAll('[data-ytdisc]').forEach((b) => (b.onclick = async () => {
+    if (!(await confirmBox('Ngắt kết nối kênh YouTube?', `Hệ thống thu hồi quyền truy cập "${b.dataset.name}" và không đăng được video lên kênh này nữa. Video đã đăng vẫn ở trên YouTube. Có thể kết nối lại sau.`, 'Ngắt kết nối', true))) return;
+    try { await api(`/api/yt/channels/${encodeURIComponent(b.dataset.ytdisc)}/disconnect`, { method: 'POST' }); toast('Đã ngắt kết nối'); viewYoutube(new URLSearchParams()); } catch (e) { toast(e.message); }
+  }));
+  document.querySelectorAll('[data-ytrecent]').forEach((b) => (b.onclick = () => openYtRecent(b.dataset.ytrecent, b.dataset.name)));
+  document.querySelectorAll('[data-ytst]').forEach((b) => (b.onclick = () => { ytState.status = b.dataset.ytst; document.querySelectorAll('[data-ytst]').forEach((x) => x.classList.toggle('on', x === b)); loadYtList(d); }));
+  const sel = document.getElementById('ytch');
+  if (sel) sel.onchange = () => { ytState.channel = sel.value; loadYtList(d); };
+  if (d.channels.length) loadYtList(d);
+}
+
+async function loadYtList(d) {
+  const box = document.getElementById('ytlist');
+  if (!box) return;
+  const qs = new URLSearchParams();
+  if (ytState.status) qs.set('status', ytState.status);
+  if (ytState.channel) qs.set('channel_id', ytState.channel);
+  let items;
+  try { ({ items } = await api(`/api/yt/videos?${qs}`)); } catch (e) { if (!e.stale) box.innerHTML = `<div class="alert err">${esc(e.message)}</div>`; return; }
+  const t = Date.now() / 1000;
+  const mine = (v) => d.can_approve || v.created_by === me.id;
+  const editable = (v) => ['draft', 'pending', 'rejected', 'failed'].includes(v.status) && mine(v);
+  box.className = '';
+  box.innerHTML = items.length ? items.map((v) => `<div class="list-item ytv">
+      <div class="ytth">${v.thumb ? `<img src="${esc(v.thumb.url)}" alt="" loading="lazy">` : v.media ? `<video src="${esc(v.media.url)}" muted preload="metadata"></video>` : icon('play')}</div>
+      <div class="grow"><div><b>${esc(v.title || '(chưa có tiêu đề)')}</b> <span class="badge ${YT_CLS[v.status] || ''}">${esc(d.statuses[v.status] || v.status)}</span>${v.privacy !== 'public' ? ` <span class="badge off">${esc(YT_PRIV[v.privacy].split(' (')[0])}</span>` : ''}${v.ai_label ? ' <span class="badge off">Nhãn AI</span>' : ''}</div>
+        <div class="muted small">${esc(v.channel_title)} · ${v.status === 'scheduled' ? `Công khai lúc ${fmtTime(v.scheduled_at)}` : v.published_at ? `Đăng ${fmtTime(v.published_at)}` : v.scheduled_at ? `Hẹn ${fmtTime(v.scheduled_at)}` : 'Đăng ngay khi duyệt'} · ${esc(v.created_by_name || '')}${v.approved_by_name ? ` · duyệt: ${esc(v.approved_by_name)}` : ''}</div>
+        ${v.views !== null && v.views !== undefined ? `<div class="muted small">${fmtNum(v.views)} lượt xem · ${fmtNum(v.likes)} thích · ${fmtNum(v.comments)} bình luận</div>` : ''}
+        ${v.last_error && v.status === 'failed' ? `<div class="alert err small">${esc(v.last_error)}</div>` : ''}${v.reject_reason && v.status === 'rejected' ? `<div class="alert warn small">Lý do: ${esc(v.reject_reason)}</div>` : ''}${v.warning ? `<div class="alert warn small">${esc(v.warning)}</div>` : ''}</div>
+      <div class="row">${v.url ? `<a class="btn ghost sm" href="${esc(v.url)}" target="_blank" rel="noopener">Xem trên YouTube</a>` : ''}
+        ${editable(v) ? `<button class="btn ghost sm" data-yted="${v.id}">Sửa</button>` : ''}
+        ${mine(v) && ['draft', 'rejected', 'failed'].includes(v.status) && !d.can_approve ? `<button class="btn sm" data-ytsub="${v.id}">Gửi duyệt</button>` : ''}
+        ${d.can_approve && ['draft', 'pending', 'rejected', 'failed'].includes(v.status) ? `<button class="btn sm" data-ytok="${v.id}">Duyệt và đăng</button>` : ''}
+        ${d.can_approve && v.status === 'pending' ? `<button class="btn ghost sm" data-ytrej="${v.id}">Từ chối</button>` : ''}
+        ${d.can_approve && v.status === 'scheduled' && v.scheduled_at > t + 60 ? `<button class="btn ghost sm" data-ytcan="${v.id}">Hủy hẹn giờ</button>` : ''}
+        ${editable(v) ? `<button class="btn ghost danger sm" data-ytdel="${v.id}">Xóa</button>` : ''}</div></div>`).join('')
+    : '<p class="muted" style="margin:0">Chưa có video nào ở mục này. Bấm "Tạo video YouTube" để soạn video đầu tiên.</p>';
+  const byId = Object.fromEntries(items.map((v) => [v.id, v]));
+  const reload = () => loadYtList(d);
+  const act = (sel, fn) => box.querySelectorAll(`[${sel}]`).forEach((b) => (b.onclick = async () => { b.disabled = true; try { await fn(byId[b.getAttribute(sel)], b); } catch (e) { toast(e.message); } b.disabled = false; }));
+  act('data-yted', (v) => openYtForm(d, v, reload));
+  act('data-ytsub', async (v) => { await api(`/api/yt/videos/${v.id}/submit`, { method: 'POST' }); toast('Đã gửi duyệt'); reload(); });
+  act('data-ytok', (v) => openYtApprove(d, v, reload));
+  act('data-ytrej', async (v) => {
+    modal(`<h2>Từ chối video</h2><label for="ytrr">Lý do (người soạn sẽ thấy)</label><textarea id="ytrr" rows="3" maxlength="500"></textarea><div class="actions"><button class="btn ghost" data-x>Hủy</button><button class="btn danger" data-ok>Từ chối</button></div>`, (m, close) => {
+      m.querySelector('[data-x]').onclick = close;
+      m.querySelector('[data-ok]').onclick = async () => { try { await api(`/api/yt/videos/${v.id}/reject`, { method: 'POST', body: { reason: m.querySelector('#ytrr').value } }); toast('Đã từ chối'); close(); reload(); } catch (e) { toast(e.message); } };
+    });
+  });
+  act('data-ytcan', async (v) => {
+    if (!(await confirmBox('Hủy hẹn giờ?', `Bản riêng tư đã tải lên kênh "${v.channel_title}" sẽ bị xóa khỏi YouTube, video quay về nháp để sửa và duyệt lại.`, 'Hủy hẹn giờ', true))) return;
+    await api(`/api/yt/videos/${v.id}/cancel`, { method: 'POST' }); toast('Đã hủy hẹn giờ'); reload();
+  });
+  act('data-ytdel', async (v) => {
+    if (!(await confirmBox('Xóa video khỏi danh sách?', 'Chỉ xóa bản soạn trong hệ thống, file video trong Kho vẫn giữ nguyên.', 'Xóa', true))) return;
+    await api(`/api/yt/videos/${v.id}`, { method: 'DELETE' }); toast('Đã xóa'); reload();
+  });
+}
+
+function openYtApprove(d, v, done) {
+  const t = Date.now() / 1000;
+  const keep = v.scheduled_at && v.scheduled_at > t + 900;
+  modal(`<h2>Duyệt và đăng lên YouTube</h2>
+    <p class="muted small" style="margin-top:0">Kênh <b>${esc(v.channel_title)}</b> · ${esc(v.title)}</p>
+    <label for="ytaw">Giờ công khai</label><input id="ytaw" type="datetime-local" value="${keep ? toLocalInput(v.scheduled_at) : ''}" ${v.privacy !== 'public' ? 'disabled' : ''}>
+    <div class="muted small">${v.privacy !== 'public' ? `Video ở chế độ ${esc(YT_PRIV[v.privacy])}: tải lên ngay, không hẹn giờ.` : 'Để trống: công khai ngay. Hẹn giờ: cách hiện tại ít nhất 15 phút, YouTube tự công khai đúng giờ.'}</div>
+    <div class="alert warn small">Đây là thao tác đăng thật lên kênh YouTube. Video ${esc(v.media?.name || '')} ${v.media?.size ? `(${fmtMB(v.media.size)})` : ''} được tải lên ngay, có thể mất vài phút. Vui lòng không đóng trang.</div>
+    <div id="ytamsg"></div>
+    <div class="actions"><button class="btn ghost" data-x>Hủy</button><button class="btn" data-ok>Tải lên YouTube</button></div>`, (m, close) => {
+    m.querySelector('[data-x]').onclick = close;
+    const ok = m.querySelector('[data-ok]');
+    ok.onclick = async () => {
+      const w = m.querySelector('#ytaw').value;
+      ok.disabled = true; ok.textContent = 'Đang tải lên YouTube…';
+      try {
+        const r = await api(`/api/yt/videos/${v.id}/approve`, { method: 'POST', body: { scheduled_at: w ? Math.floor(new Date(w).getTime() / 1000) : null } });
+        if (r.item.status === 'failed') { m.querySelector('#ytamsg').innerHTML = `<div class="alert err">${esc(r.item.last_error || 'Đăng lỗi')}</div>`; ok.disabled = false; ok.textContent = 'Thử lại'; done(); return; }
+        toast(r.item.status === 'scheduled' ? `Đã tải lên, YouTube sẽ công khai lúc ${fmtTime(r.item.scheduled_at)}` : 'Đã đăng lên YouTube');
+        close(); done();
+      } catch (e) { m.querySelector('#ytamsg').innerHTML = `<div class="alert err">${esc(e.message)}</div>`; ok.disabled = false; ok.textContent = 'Tải lên YouTube'; }
+    };
+  });
+}
+
+async function openYtRecent(id, name) {
+  modal(`<h2>Video trên kênh</h2><p class="muted small" style="margin-top:0">${esc(name)} · 20 video mới nhất, gồm cả video đăng thẳng trên YouTube</p><div id="ytrbox" class="muted">Đang tải…</div><div class="actions"><button class="btn ghost" data-x>Đóng</button></div>`, async (m, close) => {
+    m.querySelector('[data-x]').onclick = close;
+    const box = m.querySelector('#ytrbox');
+    try {
+      const { items } = await api(`/api/yt/channels/${encodeURIComponent(id)}/recent`);
+      box.className = '';
+      box.innerHTML = items.length ? items.map((v) => `<a class="list-item ytv" href="${esc(v.url)}" target="_blank" rel="noopener"><div class="ytth">${v.thumbnail ? `<img src="${esc(v.thumbnail)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : icon('play')}</div>
+        <div class="grow"><b>${esc(v.title)}</b><div class="muted small">${v.published_at ? esc(new Date(v.published_at).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' })) : ''}${v.privacy && v.privacy !== 'public' ? ` · ${esc((YT_PRIV[v.privacy] || v.privacy).split(' (')[0])}` : ''}${v.publish_at ? ` · hẹn ${esc(new Date(v.publish_at).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' }))}` : ''}</div>
+        <div class="muted small">${fmtNum(v.views)} lượt xem · ${fmtNum(v.likes)} thích · ${fmtNum(v.comments)} bình luận</div></div></a>`).join('') : '<p class="muted">Kênh chưa có video.</p>';
+    } catch (e) { box.innerHTML = `<div class="alert err">${esc(e.message)}</div>`; }
+  });
+}
+
+// Chọn một file trong Kho (video, hoặc ảnh bìa) của Fanpage gắn với kênh; kênh chưa gắn Fanpage thì lấy file chưa gắn Trang.
+async function pickYtMedia(pageId, kind, onPick) {
+  const d = await api(`/api/media?page_id=${encodeURIComponent(pageId || '')}&kind=${kind}`);
+  const items = kind === 'image' ? d.items.filter((x) => ['image/jpeg', 'image/png'].includes(x.mime) && x.size <= 2 * 1048576) : d.items;
+  modal(`<h2>${kind === 'video' ? 'Chọn video trong Kho' : 'Chọn ảnh bìa'}</h2>
+    ${kind === 'image' ? '<p class="muted small" style="margin-top:0">Ảnh JPG hoặc PNG, tối đa 2 MB, nên khổ 16:9 (1280 x 720).</p>' : ''}
+    ${items.length ? `<div class="mgrid sm">${items.map((x) => `<button type="button" class="mcard" data-pk="${x.id}"><div class="mth">${mediaThumb(x)}</div><div class="small mname">${esc(x.name || '')}</div><div class="muted small">${fmtMB(x.size)}</div></button>`).join('')}</div>`
+      : `<div class="muted">Kho chưa có ${kind === 'video' ? 'video' : 'ảnh phù hợp'}${pageId ? ' của Fanpage gắn với kênh' : ' chưa gắn Fanpage'}. Mở mục <a href="#/kho-media">Kho ảnh, video</a> để tải lên.</div>`}
+    <div class="actions"><button class="btn ghost" data-close>Hủy</button></div>`,
+  (m, close) => {
+    m.querySelector('[data-close]').onclick = close;
+    m.querySelectorAll('[data-pk]').forEach((b) => (b.onclick = () => { onPick(items.find((x) => x.id === Number(b.dataset.pk))); close(); }));
+  });
+}
+
+function openYtForm(d, v, done) {
+  const editing = !!v;
+  const chans = d.channels.filter((c) => c.status === 'active' || c.id === v?.channel_id);
+  const sel = { media: v?.media || null, thumb: v?.thumb || null };
+  const chOf = (id) => d.channels.find((c) => c.id === id);
+  modal(`<h2>${editing ? 'Sửa video YouTube' : 'Tạo video YouTube'}</h2>
+    <form id="ytf" novalidate>
+      <label for="ytc">Kênh</label>${editing ? `<div class="muted">${esc(v.channel_title)}</div>` : `<select id="ytc">${chans.map((c) => `<option value="${esc(c.id)}" ${c.id === ytState.channel ? 'selected' : ''}>${esc(c.title)}</option>`).join('')}</select>`}
+      <label>Video</label><div class="row"><div class="grow small" id="ytmv"></div><button type="button" class="btn ghost sm" id="ytmp">Chọn video trong Kho</button></div>
+      <label for="ytt">Tiêu đề</label><input id="ytt" maxlength="100" value="${esc(v?.title || '')}" placeholder="Ví dụ: Mã số vùng trồng sầu riêng là gì? Giải thích trong 1 phút">
+      <div class="muted small" id="yttc"></div>
+      <label for="ytd">Mô tả</label><textarea id="ytd" rows="6" placeholder="Nội dung chính, liên hệ, liên kết farmbase.vn…">${esc(v?.description || '')}</textarea>
+      <div class="muted small" id="ytdc"></div>
+      <label for="ytg">Thẻ (cách nhau bằng dấu phẩy)</label><input id="ytg" value="${esc((v?.tags || []).join(', '))}" placeholder="sầu riêng, mã số vùng trồng, FarmBase">
+      <div class="grid2"><div><label for="ytcat">Danh mục</label><select id="ytcat">${Object.entries(d.categories).map(([k, l]) => `<option value="${k}" ${String(v?.category_id || '22') === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>
+        <div><label for="ytpv">Chế độ hiển thị</label><select id="ytpv">${Object.entries(YT_PRIV).map(([k, l]) => `<option value="${k}" ${(v?.privacy || 'public') === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div></div>
+      <label for="ytw">Giờ công khai (không bắt buộc)</label><input id="ytw" type="datetime-local" value="${toLocalInput(v?.scheduled_at)}">
+      <div class="muted small">Để trống: công khai ngay khi duyệt. Hẹn giờ chỉ dùng với chế độ Công khai, cách hiện tại ít nhất 15 phút.</div>
+      <label>Ảnh bìa (không bắt buộc)</label><div class="row"><div class="grow small" id="ytmt"></div><button type="button" class="btn ghost sm" id="yttp">Chọn ảnh bìa</button></div>
+      <fieldset class="clipset"><legend>Khán giả (YouTube bắt buộc khai báo)</legend>
+        <label class="check"><input type="radio" name="ytk" value="0" ${!v?.made_for_kids ? 'checked' : ''}> Không, video không dành cho trẻ em</label>
+        <label class="check"><input type="radio" name="ytk" value="1" ${v?.made_for_kids ? 'checked' : ''}> Có, video dành cho trẻ em (tắt bình luận, quảng cáo cá nhân hóa)</label></fieldset>
+      <label class="check"><input type="checkbox" id="ytai" ${v?.ai_label ? 'checked' : ''}> Gắn nhãn nội dung AI: video có người, cảnh, sự việc trông như thật nhưng do AI tạo hoặc chỉnh sửa</label>
+      <div id="ytmsg"></div>
+      <div class="actions"><button type="button" class="btn ghost" data-x>Hủy</button>
+        ${editing && v.status === 'pending' ? '<button type="button" class="btn" data-a="save">Lưu</button>' : `<button type="button" class="btn ghost" data-a="draft">Lưu nháp</button><button type="button" class="btn" data-a="submit">${d.can_approve ? 'Lưu và chờ duyệt' : 'Gửi duyệt'}</button>`}</div>
+    </form>`, (m, close) => {
+    m.querySelector('[data-x]').onclick = close;
+    const chId = () => (editing ? v.channel_id : m.querySelector('#ytc').value);
+    const drawMedia = () => {
+      m.querySelector('#ytmv').innerHTML = sel.media ? `${esc(sel.media.name || 'Video')} <span class="muted">${fmtMB(sel.media.size)}</span>` : '<span class="muted">Chưa chọn video</span>';
+      m.querySelector('#ytmt').innerHTML = sel.thumb ? `<img class="ytthumb" src="${esc(sel.thumb.url)}" alt="Ảnh bìa"> <button type="button" class="btn ghost sm" id="ytrm">Bỏ ảnh bìa</button>` : '<span class="muted">YouTube tự chọn một khung hình</span>';
+      const rm = m.querySelector('#ytrm');
+      if (rm) rm.onclick = () => { sel.thumb = null; drawMedia(); };
+    };
+    drawMedia();
+    const pick = (kind) => pickYtMedia(chOf(chId())?.page_id, kind, (x) => { if (kind === 'video') sel.media = x; else sel.thumb = x; drawMedia(); }).catch((e) => toast(e.message));
+    m.querySelector('#ytmp').onclick = () => pick('video');
+    m.querySelector('#yttp').onclick = () => pick('image');
+    const ytc = m.querySelector('#ytc');
+    if (ytc) ytc.onchange = () => { sel.media = null; sel.thumb = null; drawMedia(); };
+    const cnt = () => {
+      m.querySelector('#yttc').textContent = `${[...m.querySelector('#ytt').value].length}/100 ký tự`;
+      const b = new TextEncoder().encode(m.querySelector('#ytd').value).length;
+      const el = m.querySelector('#ytdc'); el.textContent = `${b.toLocaleString('vi-VN')}/5.000 byte (chữ có dấu tính 2 đến 3 byte)`; el.classList.toggle('err-text', b > 5000);
+    };
+    m.querySelector('#ytt').oninput = cnt; m.querySelector('#ytd').oninput = cnt; cnt();
+    m.querySelectorAll('[data-a]').forEach((b) => (b.onclick = async () => {
+      const w = m.querySelector('#ytw').value;
+      const body = {
+        title: m.querySelector('#ytt').value, description: m.querySelector('#ytd').value, tags: m.querySelector('#ytg').value,
+        category_id: m.querySelector('#ytcat').value, privacy: m.querySelector('#ytpv').value,
+        scheduled_at: w ? Math.floor(new Date(w).getTime() / 1000) : null, made_for_kids: m.querySelector('[name="ytk"]:checked').value === '1',
+        ai_label: m.querySelector('#ytai').checked, media_id: sel.media?.id || null, thumb_media_id: sel.thumb?.id || null,
+      };
+      const msg = m.querySelector('#ytmsg');
+      if (b.dataset.a !== 'draft' && !body.media_id) { msg.innerHTML = '<div class="alert err">Vui lòng chọn video trong Kho</div>'; return; }
+      if (b.dataset.a !== 'draft' && !body.title.trim()) { msg.innerHTML = '<div class="alert err">Vui lòng nhập tiêu đề</div>'; m.querySelector('#ytt').focus(); return; }
+      b.disabled = true;
+      try {
+        let r;
+        if (editing) {
+          r = await api(`/api/yt/videos/${v.id}`, { method: 'PATCH', body });
+          if (b.dataset.a === 'submit') r = await api(`/api/yt/videos/${v.id}/submit`, { method: 'POST' });
+        } else r = await api('/api/yt/videos', { method: 'POST', body: { ...body, channel_id: chId(), action: b.dataset.a === 'submit' ? 'submit' : 'draft' } });
+        toast(r.item.status === 'pending' ? 'Đã lưu, video đang chờ duyệt' : 'Đã lưu nháp');
+        close(); done();
+      } catch (e) { msg.innerHTML = `<div class="alert err">${esc(e.message)}</div>`; b.disabled = false; }
+    }));
+  });
+}
+
 // ---------- Yêu cầu thiết kế cho Cowork (theo ngày, mỗi nhân sự tối đa N lần) ----------
 const DREQ_CLS = { moi: 'warn', dang_lam: 'warn', da_giao: '', huy: 'off' };
 const fmtMB = (b) => (!b ? '' : b < 1048576 ? `${Math.max(1, Math.round(b / 1024))} KB` : `${(b / 1048576).toFixed(b < 10485760 ? 1 : 0)} MB`);
@@ -4347,6 +4584,7 @@ async function render() {
       case 'bai-dang': return await viewPosts(q);
       case 'bao-cao': return await viewReport();
       case 'bao-cao-video': return me.role === 'agent' ? go('tong-quan') : q.get('id') ? await viewVideoDetail(q.get('id')) : await viewVideoReport();
+      case 'youtube': return me.role !== 'agent' ? await viewYoutube(q) : go('tong-quan');
       case 'video-tham-khao': return me.role !== 'agent' ? await viewVideos() : go('tong-quan');
       case 'doi-thu': return me.role !== 'agent' ? await viewCompetitors() : go('tong-quan');
       case 'kenh-ve-tinh': return me.role === 'agent' ? go('tong-quan') : q.get('id') ? await viewSatChannel(q.get('id')) : await viewSatellite();

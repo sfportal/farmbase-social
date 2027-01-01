@@ -147,7 +147,7 @@ export async function unlockUser(request, env, user, id) {
 // Nhóm thao tác để lọc nhật ký (khớp tiền tố tên thao tác).
 export const AUDIT_GROUPS = {
   'dang-nhap': ['login', 'logout', 'logout_all', 'login_failed', 'account_locked', 'password_changed', 'password_reset'],
-  'bai-dang': ['post_%', 'ai_written', 'ai_revised', 'ai_media_prompt', 'rules_updated', 'page_style_updated'],
+  'bai-dang': ['post_%', 'yt_%', 'ai_written', 'ai_revised', 'ai_media_prompt', 'rules_updated', 'page_style_updated'],
   'tin-nhan': ['inbox_%', 'autoreply_%'],
   'chu-de-ai': ['topic%', 'knowledge_%', 'suggestion_%', 'assistant_%', 'plan_%', 'page_brief_updated', 'prompt_%', 'ai_models_updated'],
   'kho-media': ['media_%'],
